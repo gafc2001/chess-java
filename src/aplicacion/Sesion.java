@@ -5,6 +5,7 @@ import dominio.modelos.Usuario;
 public class Sesion {
     private static Sesion instancia;
     private Usuario usuario;
+    private boolean invitado;
 
     private Sesion() {}
 
@@ -17,6 +18,20 @@ public class Sesion {
 
     public static void iniciarSesion(Usuario usuario) {
         getInstancia().usuario = usuario;
+        getInstancia().invitado = false;
+    }
+
+    /**
+     * Modo invitado: permite jugar sin iniciar sesión. No usa la base de datos
+     * (no guarda estadísticas ni abre el menú online).
+     */
+    public static void iniciarComoInvitado() {
+        getInstancia().usuario = new Usuario("invitado", "Invitado", "", "");
+        getInstancia().invitado = true;
+    }
+
+    public static boolean esInvitado() {
+        return getInstancia().invitado;
     }
 
     public static Usuario usuario() {
@@ -25,5 +40,6 @@ public class Sesion {
 
     public void cerrarSesion() {
         this.usuario = null;
+        this.invitado = false;
     }
 }

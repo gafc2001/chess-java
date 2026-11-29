@@ -97,6 +97,10 @@ public class VistaMenuPrincipal extends JFrame {
             new VistaEditarPerfil(Sesion.usuario()).mostrar();
             dispose();
         }), gbc);
+        pnlCentro.add(crearBoton("PERSONALIZAR FICHAS", false, e -> {
+            new VistaPersonalizarFichas().mostrar();
+            dispose();
+        }), gbc);
         pnlCentro.add(crearBoton("RANKING", false, e -> {
             new VistaRanking().mostrar();
             dispose();
