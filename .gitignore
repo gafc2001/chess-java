@@ -10,3 +10,5 @@
 *.class
 out/
 .atl/*
+# Diseños 3D personalizados de cada jugador (locales y privados)
+fichas3d/

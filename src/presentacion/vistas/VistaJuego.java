@@ -18,12 +18,24 @@ import aplicacion.casosuso.GestionarJuego;
 import dominio.puertos.RepositorioUsuario;
 import infraestructura.persistencia.RepositorioUsuarioMySQL;
 import infraestructura.persistencia.ServicioPartidaOnline;
+import chess3d.Board3DService;
+import chess3d.api.PieceColor;
+import presentacion.adaptadores.AdaptadorTablero3D;
+import aplicacion.casosuso.PersonalizarFichas;
+import infraestructura.almacenamiento.RepositorioFichasLocal;
 
 public class VistaJuego extends JFrame {
 
     private JPanel pnlTablero;
     private JPanel pnlInfo;
     private JPanel[][] casillas;
+
+    // Vista 3D (módulo chess3d) y contenedor para alternar entre 2D y 3D
+    private static final String CARTA_2D = "2D";
+    private static final String CARTA_3D = "3D";
+    private Board3DService tablero3D;
+    private JPanel pnlContenedorTablero;
+    private boolean vista3D = true;
     private JPanel pnlJugador1;
     private JPanel pnlJugador2;
     
@@ -90,12 +102,26 @@ public class VistaJuego extends JFrame {
         gbc.weighty = 1.0;
 
         pnlTablero = new JPanel(new GridLayout(8, 8));
+
+        tablero3D = new Board3DService();
+        tablero3D.onSquareClicked(sq -> manejarClick(AdaptadorTablero3D.aPosicion(sq)));
+        // Diseños 3D personalizados: solo los del usuario con sesión en este equipo
+        AdaptadorTablero3D.aplicarDisenos(tablero3D,
+                new PersonalizarFichas(new RepositorioFichasLocal()).obtenerDisenos(Sesion.usuario()));
+        if (esOnline && !esCreador) {
+            tablero3D.setViewFrom(PieceColor.BLACK);
+        }
+
+        pnlContenedorTablero = new JPanel(new CardLayout());
+        pnlContenedorTablero.add(tablero3D.getComponent(), CARTA_3D);
+        pnlContenedorTablero.add(pnlTablero, CARTA_2D);
+
         gbc.gridx = 0;
         gbc.gridy = 0;
-        gbc.weightx = 0.66; 
+        gbc.weightx = 0.66;
         int padding = 50;
         gbc.insets = new Insets(padding, padding, padding, padding);
-        mainPanel.add(pnlTablero, gbc);
+        mainPanel.add(pnlContenedorTablero, gbc);
         gbc.insets = new Insets(0, 0, 0, 0);
 
         pnlInfo = new JPanel(new GridLayout(2, 1));
@@ -117,10 +143,7 @@ public class VistaJuego extends JFrame {
         mainPanel.add(pnlInfo, gbc);
 
         JButton btnSalir = new JButton("Volver al Menú");
-        btnSalir.addActionListener(e -> {
-            new VistaMenuPrincipal().mostrar();
-            dispose();
-        });
+        btnSalir.addActionListener(e -> salirDeLaPartida());
         JPanel pnlBoton = new JPanel();
         pnlBoton.add(btnSalir);
         pnlInfo.add(pnlBoton, 0);
@@ -136,11 +159,32 @@ public class VistaJuego extends JFrame {
         lblCerrar.setHorizontalAlignment(SwingConstants.RIGHT);
         lblCerrar.addMouseListener(new MouseAdapter() {
             public void mouseClicked(MouseEvent e) {
-                new VistaMenuPrincipal().mostrar();
-                dispose();
+                salirDeLaPartida();
             }
         });
-        pnlTopRight.add(lblCerrar, BorderLayout.NORTH);
+        JButton btnCambiarVista = new JButton("Ver en 2D");
+        btnCambiarVista.addActionListener(e -> {
+            vista3D = !vista3D;
+            ((CardLayout) pnlContenedorTablero.getLayout())
+                    .show(pnlContenedorTablero, vista3D ? CARTA_3D : CARTA_2D);
+            btnCambiarVista.setText(vista3D ? "Ver en 2D" : "Ver en 3D");
+        });
+
+        JPanel pnlBarraSuperior = new JPanel(new BorderLayout());
+        JPanel pnlBotonesVista = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
+        pnlBotonesVista.add(btnCambiarVista);
+        if (Sesion.esInvitado()) {
+            // Sin sesión no hay menú: la personalización se abre desde aquí
+            JButton btnPersonalizar = new JButton("Personalizar fichas");
+            btnPersonalizar.addActionListener(e -> {
+                new VistaPersonalizarFichas().mostrar();
+                dispose();
+            });
+            pnlBotonesVista.add(btnPersonalizar);
+        }
+        pnlBarraSuperior.add(pnlBotonesVista, BorderLayout.WEST);
+        pnlBarraSuperior.add(lblCerrar, BorderLayout.EAST);
+        pnlTopRight.add(pnlBarraSuperior, BorderLayout.NORTH);
 
         pnlInfo.add(pnlTopRight, BorderLayout.NORTH);
         pnlInfo.add(pnlJugador1, BorderLayout.SOUTH);
@@ -265,6 +309,7 @@ public class VistaJuego extends JFrame {
                 casilla.repaint();
             }
         }
+        AdaptadorTablero3D.sincronizar(tablero3D, tablero, seleccionOrigen, movimientosValidos);
         actualizarHistorialMovimientos();
         actualizarRetrocesos();
     }
@@ -362,6 +407,16 @@ public class VistaJuego extends JFrame {
         this.setVisible(true);
     }
 
+    /** Vuelve al menú; en modo invitado (sin sesión) no hay menú y se cierra el juego. */
+    private void salirDeLaPartida() {
+        if (Sesion.esInvitado()) {
+            dispose();
+            System.exit(0);
+        }
+        new VistaMenuPrincipal().mostrar();
+        dispose();
+    }
+
     private void actualizarTurno() {
         dominio.enums.Color turno = gestionarJuego.getTurnoActual();
         if (turno == dominio.enums.Color.BLANCO) {
@@ -391,16 +446,23 @@ public class VistaJuego extends JFrame {
                     gestionarJuego.getPartidaActual().getJugadorBlancas();
                 
                 gestionarJuego.getPartidaActual().finalizarPartida(ganador);
-                
+
+                if (Sesion.esInvitado()) {
+                    // Sin sesión no se guardan estadísticas: se empieza una partida nueva
+                    new VistaJuego().mostrar();
+                    dispose();
+                    return;
+                }
+
                 RepositorioUsuario repo = new RepositorioUsuarioMySQL();
                 repo.actualizar(gestionarJuego.getPartidaActual().getJugadorBlancas());
                 repo.actualizar(gestionarJuego.getPartidaActual().getJugadorNegras());
-                
+
                 if (esOnline) {
                     String estadoFinal = (turnoActual == dominio.enums.Color.BLANCO) ? "FINALIZADA_NEGRAS" : "FINALIZADA_BLANCAS";
                     ServicioPartidaOnline.finalizarPartidaOnline(idPartidaOnline, estadoFinal);
                 }
-                
+
                 new VistaMenuPrincipal().mostrar();
                 dispose();
             } else {
