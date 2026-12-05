@@ -51,15 +51,18 @@ public final class AdaptadorTablero3D {
     }
 
     /**
-     * Aplica a la vista 3D los diseños personalizados (tipo → contenido OBJ).
+     * Aplica a la vista 3D los diseños personalizados (bando → (tipo → contenido OBJ)).
      * Un diseño dañado se ignora y esa ficha conserva el diseño predeterminado.
      */
-    public static void aplicarDisenos(Board3DService vista, Map<TipoPieza, String> disenos) {
-        for (Map.Entry<TipoPieza, String> e : disenos.entrySet()) {
-            try {
-                vista.setCustomPieceModel(aPieceType(e.getKey()), Board3DService.importModel(e.getValue()));
-            } catch (IOException | RuntimeException ex) {
-                System.err.println("Diseño de " + e.getKey() + " ignorado: " + ex.getMessage());
+    public static void aplicarDisenos(Board3DService vista, Map<Color, Map<TipoPieza, String>> disenos) {
+        for (Map.Entry<Color, Map<TipoPieza, String>> bando : disenos.entrySet()) {
+            for (Map.Entry<TipoPieza, String> e : bando.getValue().entrySet()) {
+                try {
+                    vista.setCustomPieceModel(aPieceType(e.getKey()), aPieceColor(bando.getKey()),
+                            Board3DService.importModel(e.getValue()));
+                } catch (IOException | RuntimeException ex) {
+                    System.err.println("Diseño de " + e.getKey() + " (" + bando.getKey() + ") ignorado: " + ex.getMessage());
+                }
             }
         }
     }

@@ -24,7 +24,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Pantalla donde cada usuario asigna un diseño 3D propio (.obj) a cada tipo de ficha.
+ * Pantalla donde cada usuario asigna un diseño 3D propio (.obj) a cada tipo de ficha de cada bando.
  * Los diseños se guardan en la carpeta local {@code fichas3d/} y solo los ve ese usuario.
  */
 public class VistaPersonalizarFichas extends JFrame {
@@ -44,6 +44,8 @@ public class VistaPersonalizarFichas extends JFrame {
     private final List<String> sets = catalogoSets.sets();
     private JComboBox<String> comboSets;
     private JButton botonAplicarSet;
+    /** Bando que se está personalizando: el set y las filas de abajo se aplican solo a él. */
+    private dominio.enums.Color bando = dominio.enums.Color.BLANCO;
     private File ultimaCarpeta;
 
     public VistaPersonalizarFichas() {
@@ -55,9 +57,8 @@ public class VistaPersonalizarFichas extends JFrame {
         this.usuario = Sesion.usuario();
         initComponents();
         vistaPrevia.loadFen(FEN_MUESTRA);
-        Map<TipoPieza, String> disenos = personalizarFichas.obtenerDisenos(usuario);
-        AdaptadorTablero3D.aplicarDisenos(vistaPrevia, disenos);
-        for (TipoPieza t : TipoPieza.values()) actualizarFila(t, disenos.containsKey(t));
+        AdaptadorTablero3D.aplicarDisenos(vistaPrevia, personalizarFichas.obtenerDisenos(usuario));
+        refrescarFilas();
     }
 
     private void initComponents() {
@@ -115,15 +116,17 @@ public class VistaPersonalizarFichas extends JFrame {
         cabecera.setBackground(Color.WHITE);
         JLabel titulo = new JLabel("PERSONALIZAR FICHAS 3D");
         titulo.setFont(new Font("Roboto Medium", Font.BOLD, 30));
-        JLabel subtitulo = new JLabel("<html><div style='width:430px'>Elige un set completo o carga un modelo 3D (.obj) "
-                + "para cada tipo de ficha. Se ajusta solo a la casilla. Si el modelo trae colores (de vértice o de su archivo .mtl) se conservan; "
-                + "las partes sin color toman el color de cada bando. Solo puedes tener <b>un diseño por ficha</b>: "
+        JLabel subtitulo = new JLabel("<html><div style='width:430px'>Elige el bando y luego un set completo o un "
+                + "modelo 3D (.obj) para cada tipo de ficha: cada bando puede usar un set distinto. Se ajusta solo a la casilla. Si el modelo trae colores (de vértice o de su archivo .mtl) se conservan; "
+                + "las partes sin color toman el color de cada bando. Solo puedes tener <b>un diseño por ficha y bando</b>: "
                 + "cargar otro reemplaza al anterior.</div></html>");
         subtitulo.setFont(new Font("Roboto", Font.PLAIN, 14));
         cabecera.add(titulo);
         cabecera.add(Box.createVerticalStrut(8));
         cabecera.add(subtitulo);
         cabecera.add(Box.createVerticalStrut(16));
+        cabecera.add(crearSelectorBando());
+        cabecera.add(Box.createVerticalStrut(12));
         cabecera.add(crearSelectorSet());
         panel.add(cabecera, BorderLayout.NORTH);
 
@@ -183,7 +186,36 @@ public class VistaPersonalizarFichas extends JFrame {
         return panel;
     }
 
-    /** Selector para cambiar las seis fichas de una vez: el diseño predeterminado o un set listo para usar. */
+    /** Selector del bando que se personaliza (blancas o negras). */
+    private JPanel crearSelectorBando() {
+        JPanel selector = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+        selector.setBackground(Color.WHITE);
+        selector.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        JLabel etiqueta = new JLabel("Bando:  ");
+        etiqueta.setFont(new Font("Roboto", Font.BOLD, 16));
+        selector.add(etiqueta);
+
+        ButtonGroup grupo = new ButtonGroup();
+        for (dominio.enums.Color color : dominio.enums.Color.values()) {
+            JToggleButton boton = new JToggleButton(nombreBando(color), color == bando);
+            boton.setFont(new Font("Roboto", Font.BOLD, 13));
+            boton.setFocusPainted(false);
+            boton.setCursor(new Cursor(Cursor.HAND_CURSOR));
+            boton.setBorder(BorderFactory.createCompoundBorder(new LineBorder(Color.BLACK, 2),
+                    BorderFactory.createEmptyBorder(6, 16, 6, 16)));
+            boton.addActionListener(e -> {
+                bando = color;
+                refrescarFilas();
+            });
+            grupo.add(boton);
+            selector.add(boton);
+            selector.add(Box.createHorizontalStrut(6));
+        }
+        return selector;
+    }
+
+    /** Selector para cambiar las seis fichas de un bando de una vez: el diseño predeterminado o un set listo para usar. */
     private JPanel crearSelectorSet() {
         JPanel selector = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
         selector.setBackground(Color.WHITE);
@@ -216,6 +248,7 @@ public class VistaPersonalizarFichas extends JFrame {
             return;
         }
         String set = sets.get(indice - 1);
+        dominio.enums.Color color = bando;
         Map<TipoPieza, Path> archivos = catalogoSets.archivos(set);
         botonAplicarSet.setEnabled(false);
         setCursor(Cursor.getPredefinedCursor(Cursor.WAIT_CURSOR));
@@ -234,14 +267,14 @@ public class VistaPersonalizarFichas extends JFrame {
                 botonAplicarSet.setEnabled(true);
                 try {
                     for (Map.Entry<TipoPieza, Mesh> e : get().entrySet()) {
-                        personalizarFichas.asignarDiseno(usuario, e.getKey(), Board3DService.exportModel(e.getValue()));
-                        vistaPrevia.setCustomPieceModel(AdaptadorTablero3D.aPieceType(e.getKey()), e.getValue());
-                        actualizarFila(e.getKey(), true);
+                        personalizarFichas.asignarDiseno(usuario, color, e.getKey(), Board3DService.exportModel(e.getValue()));
+                        vistaPrevia.setCustomPieceModel(AdaptadorTablero3D.aPieceType(e.getKey()),
+                                AdaptadorTablero3D.aPieceColor(color), e.getValue());
                     }
+                    refrescarFilas();
                 } catch (Exception ex) {
                     Throwable causa = ex.getCause() != null ? ex.getCause() : ex;
-                    Map<TipoPieza, String> disenos = personalizarFichas.obtenerDisenos(usuario);
-                    for (TipoPieza t : TipoPieza.values()) actualizarFila(t, disenos.containsKey(t));
+                    refrescarFilas();
                     JOptionPane.showMessageDialog(VistaPersonalizarFichas.this,
                             "No se pudo aplicar el set " + nombreSet(set) + ":\n" + causa.getMessage(),
                             "Set no válido", JOptionPane.ERROR_MESSAGE);
@@ -252,15 +285,15 @@ public class VistaPersonalizarFichas extends JFrame {
 
     private void quitarTodos() {
         int r = JOptionPane.showConfirmDialog(this,
-                "¿Quitar tus diseños y volver al predeterminado en todas las fichas?",
+                "¿Quitar tus diseños y volver al predeterminado en todas las fichas " + deBando(bando) + "?",
                 "Set predeterminado", JOptionPane.YES_NO_OPTION, JOptionPane.QUESTION_MESSAGE);
         if (r != JOptionPane.YES_OPTION) return;
         try {
             for (TipoPieza tipo : TipoPieza.values()) {
-                personalizarFichas.quitarDiseno(usuario, tipo);
-                vistaPrevia.removeCustomPieceModel(AdaptadorTablero3D.aPieceType(tipo));
-                actualizarFila(tipo, false);
+                personalizarFichas.quitarDiseno(usuario, bando, tipo);
+                vistaPrevia.removeCustomPieceModel(AdaptadorTablero3D.aPieceType(tipo), AdaptadorTablero3D.aPieceColor(bando));
             }
+            refrescarFilas();
         } catch (RuntimeException ex) {
             JOptionPane.showMessageDialog(this, ex.getMessage(), "Error", JOptionPane.ERROR_MESSAGE);
         }
@@ -268,12 +301,13 @@ public class VistaPersonalizarFichas extends JFrame {
 
     private void cargarDiseno(TipoPieza tipo) {
         JFileChooser selector = new JFileChooser(ultimaCarpeta);
-        selector.setDialogTitle("Diseño 3D para " + nombre(tipo));
+        selector.setDialogTitle("Diseño 3D para " + nombre(tipo) + " " + deBando(bando));
         selector.setFileFilter(new FileNameExtensionFilter("Modelos 3D (*.obj)", "obj"));
         selector.setAcceptAllFileFilterUsed(false);
         if (selector.showOpenDialog(this) != JFileChooser.APPROVE_OPTION) return;
         File archivo = selector.getSelectedFile();
         ultimaCarpeta = archivo.getParentFile();
+        dominio.enums.Color color = bando;
 
         JButton boton = botonesCargar.get(tipo);
         boton.setEnabled(false);
@@ -291,13 +325,14 @@ public class VistaPersonalizarFichas extends JFrame {
                 boton.setEnabled(true);
                 try {
                     Mesh modelo = get();
-                    personalizarFichas.asignarDiseno(usuario, tipo, Board3DService.exportModel(modelo));
-                    vistaPrevia.setCustomPieceModel(AdaptadorTablero3D.aPieceType(tipo), modelo);
-                    seleccionarEnVistaPrevia(tipo);
-                    actualizarFila(tipo, true);
+                    personalizarFichas.asignarDiseno(usuario, color, tipo, Board3DService.exportModel(modelo));
+                    vistaPrevia.setCustomPieceModel(AdaptadorTablero3D.aPieceType(tipo),
+                            AdaptadorTablero3D.aPieceColor(color), modelo);
+                    seleccionarEnVistaPrevia(tipo, color);
+                    refrescarFilas();
                 } catch (Exception ex) {
                     Throwable causa = ex.getCause() != null ? ex.getCause() : ex;
-                    actualizarFila(tipo, personalizarFichas.obtenerDisenos(usuario).containsKey(tipo));
+                    refrescarFilas();
                     JOptionPane.showMessageDialog(VistaPersonalizarFichas.this,
                             "No se pudo usar el archivo " + archivo.getName() + ":\n" + causa.getMessage(),
                             "Diseño no válido", JOptionPane.ERROR_MESSAGE);
@@ -308,13 +343,13 @@ public class VistaPersonalizarFichas extends JFrame {
 
     private void quitarDiseno(TipoPieza tipo) {
         int r = JOptionPane.showConfirmDialog(this,
-                "¿Quitar tu diseño de " + nombre(tipo) + " y volver al predeterminado?",
+                "¿Quitar tu diseño de " + nombre(tipo) + " " + deBando(bando) + " y volver al predeterminado?",
                 "Quitar diseño", JOptionPane.YES_NO_OPTION, JOptionPane.QUESTION_MESSAGE);
         if (r != JOptionPane.YES_OPTION) return;
         try {
-            personalizarFichas.quitarDiseno(usuario, tipo);
-            vistaPrevia.removeCustomPieceModel(AdaptadorTablero3D.aPieceType(tipo));
-            seleccionarEnVistaPrevia(tipo);
+            personalizarFichas.quitarDiseno(usuario, bando, tipo);
+            vistaPrevia.removeCustomPieceModel(AdaptadorTablero3D.aPieceType(tipo), AdaptadorTablero3D.aPieceColor(bando));
+            seleccionarEnVistaPrevia(tipo, bando);
             actualizarFila(tipo, false);
         } catch (RuntimeException ex) {
             JOptionPane.showMessageDialog(this, ex.getMessage(), "Error", JOptionPane.ERROR_MESSAGE);
@@ -345,6 +380,12 @@ public class VistaPersonalizarFichas extends JFrame {
 
     // ------------------------------------------------------------------ Utilidades
 
+    /** Muestra en cada fila si el bando elegido tiene diseño propio para esa ficha. */
+    private void refrescarFilas() {
+        Map<TipoPieza, String> disenos = personalizarFichas.obtenerDisenos(usuario).getOrDefault(bando, Map.of());
+        for (TipoPieza t : TipoPieza.values()) actualizarFila(t, disenos.containsKey(t));
+    }
+
     private void actualizarFila(TipoPieza tipo, boolean personalizado) {
         JLabel estado = etiquetasEstado.get(tipo);
         estado.setText(personalizado ? "Diseño personalizado" : "Diseño predeterminado");
@@ -352,9 +393,10 @@ public class VistaPersonalizarFichas extends JFrame {
         botonesQuitar.get(tipo).setEnabled(personalizado);
     }
 
-    private void seleccionarEnVistaPrevia(TipoPieza tipo) {
+    /** Resalta la ficha de muestra: las blancas están en la fila 3 y las negras en la 6. */
+    private void seleccionarEnVistaPrevia(TipoPieza tipo, dominio.enums.Color color) {
         int columna = 2 + java.util.Arrays.asList(ORDEN).indexOf(tipo);
-        vistaPrevia.setSelected(new Square(columna, 2));
+        vistaPrevia.setSelected(new Square(columna, color == dominio.enums.Color.BLANCO ? 2 : 5));
     }
 
     private static JButton crearBoton(String texto, boolean principal) {
@@ -367,6 +409,15 @@ public class VistaPersonalizarFichas extends JFrame {
         b.setBorder(BorderFactory.createCompoundBorder(new LineBorder(Color.BLACK, 2),
                 BorderFactory.createEmptyBorder(6, 12, 6, 12)));
         return b;
+    }
+
+    private static String nombreBando(dominio.enums.Color color) {
+        return color == dominio.enums.Color.BLANCO ? "Blancas" : "Negras";
+    }
+
+    /** "de las blancas" / "de las negras", para los mensajes. */
+    private static String deBando(dominio.enums.Color color) {
+        return "de las " + nombreBando(color).toLowerCase();
     }
 
     /** Nombre visible de un set a partir de su carpeta: {@code inca} → "Inca". */

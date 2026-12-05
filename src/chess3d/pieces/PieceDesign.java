@@ -44,8 +44,10 @@ public final class PieceDesign {
     private final Color black;
     private final Color accent;
     private final Map<PieceColor, Map<PieceType, Mesh>> cache = new EnumMap<>(PieceColor.class);
-    /** Formas personalizadas (una como máximo por tipo de ficha), ya preparadas con altura 1. */
-    private final Map<PieceType, Mesh> customShapes = new EnumMap<>(PieceType.class);
+    /** Formas personalizadas (una como máximo por bando y tipo de ficha), ya preparadas con altura 1. */
+    private final Map<PieceColor, Map<PieceType, Mesh>> customShapes = new EnumMap<>(Map.of(
+            PieceColor.WHITE, new EnumMap<>(PieceType.class),
+            PieceColor.BLACK, new EnumMap<>(PieceType.class)));
 
     /** Altura de cada ficha en el diseño predeterminado; los modelos personalizados se escalan a ella. */
     private static final Map<PieceType, Double> HEIGHT = Map.of(
@@ -68,34 +70,47 @@ public final class PieceDesign {
 
     /**
      * Sustituye la forma de un tipo de ficha por un modelo propio (por ejemplo, leído con
-     * {@link chess3d.geometry.ObjIO}). Se pinta con el color de cada bando. Solo uno por tipo:
-     * llamarlo otra vez reemplaza el anterior.
+     * {@link chess3d.geometry.ObjIO}) en ambos bandos, pintado con el color de cada uno.
+     * Solo uno por bando y tipo: llamarlo otra vez reemplaza el anterior.
      */
     public void setCustomShape(PieceType type, Mesh shape) {
-        customShapes.put(type, shape);
-        invalidate(type);
+        for (PieceColor color : PieceColor.values()) setCustomShape(type, color, shape);
     }
 
-    /** Vuelve al diseño predeterminado para ese tipo de ficha. */
+    /** Igual que {@link #setCustomShape(PieceType, Mesh)} pero solo para un bando. */
+    public void setCustomShape(PieceType type, PieceColor color, Mesh shape) {
+        customShapes.get(color).put(type, shape);
+        invalidate(type, color);
+    }
+
+    /** Vuelve al diseño predeterminado para ese tipo de ficha en ambos bandos. */
     public void clearCustomShape(PieceType type) {
-        customShapes.remove(type);
-        invalidate(type);
+        for (PieceColor color : PieceColor.values()) clearCustomShape(type, color);
     }
 
-    public boolean hasCustomShape(PieceType type) { return customShapes.containsKey(type); }
+    /** Vuelve al diseño predeterminado para ese tipo de ficha en un bando. */
+    public void clearCustomShape(PieceType type, PieceColor color) {
+        customShapes.get(color).remove(type);
+        invalidate(type, color);
+    }
+
+    public boolean hasCustomShape(PieceType type, PieceColor color) {
+        return customShapes.get(color).containsKey(type);
+    }
 
     /** Copia las formas personalizadas de otro diseño (útil al cambiar de tema). */
     public void copyCustomShapesFrom(PieceDesign other) {
-        customShapes.putAll(other.customShapes);
+        for (PieceColor color : PieceColor.values()) customShapes.get(color).putAll(other.customShapes.get(color));
         cache.clear();
     }
 
-    private void invalidate(PieceType type) {
-        for (Map<PieceType, Mesh> m : cache.values()) m.remove(type);
+    private void invalidate(PieceType type, PieceColor color) {
+        Map<PieceType, Mesh> m = cache.get(color);
+        if (m != null) m.remove(type);
     }
 
     private Mesh buildCustom(PieceType type, PieceColor color, Color body) {
-        Mesh shape = customShapes.get(type);
+        Mesh shape = customShapes.get(color).get(type);
         double[] b = shape.bounds();
         double height = Math.max(1e-6, b[4] - b[1]);
         double width = Math.max(b[3] - b[0], b[5] - b[2]);
@@ -128,7 +143,7 @@ public final class PieceDesign {
 
     private Mesh build(PieceType type, PieceColor color) {
         Color body = color == PieceColor.WHITE ? white : black;
-        if (customShapes.containsKey(type)) return buildCustom(type, color, body);
+        if (hasCustomShape(type, color)) return buildCustom(type, color, body);
         MeshBuilder b = new MeshBuilder();
 
         // 1) Base común

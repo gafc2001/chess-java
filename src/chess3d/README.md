@@ -58,7 +58,9 @@ En `pieces/PieceDesign.java`:
 ```java
 Mesh modelo = Board3DService.importModel(Path.of("mi_rey.obj"));   // simplifica, pone de pie y centra
 board.setCustomPieceModel(PieceType.KING, modelo);                 // un modelo por tipo, ambos bandos
+board.setCustomPieceModel(PieceType.KING, PieceColor.BLACK, otro); // o uno distinto por bando
 board.removeCustomPieceModel(PieceType.KING);                      // vuelve al diseño predeterminado
+board.removeCustomPieceModel(PieceType.KING, PieceColor.BLACK);    // solo en ese bando
 String obj = Board3DService.exportModel(modelo);                   // texto OBJ listo para guardar
 ```
 

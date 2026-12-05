@@ -96,10 +96,23 @@ public final class Board3DService {
     /** Usa un modelo propio para ese tipo de ficha (ambos bandos, con su color). Uno por tipo. */
     public void setCustomPieceModel(PieceType type, Mesh model) { panel.setCustomShape(type, model); }
 
-    /** Vuelve al diseño predeterminado para ese tipo de ficha. */
+    /** Usa un modelo propio para ese tipo de ficha solo en un bando. Uno por bando y tipo. */
+    public void setCustomPieceModel(PieceType type, PieceColor color, Mesh model) {
+        panel.setCustomShape(type, color, model);
+    }
+
+    /** Vuelve al diseño predeterminado para ese tipo de ficha (ambos bandos). */
     public void removeCustomPieceModel(PieceType type) { panel.clearCustomShape(type); }
 
-    public boolean hasCustomPieceModel(PieceType type) { return panel.hasCustomShape(type); }
+    /** Vuelve al diseño predeterminado para ese tipo de ficha en un bando. */
+    public void removeCustomPieceModel(PieceType type, PieceColor color) { panel.clearCustomShape(type, color); }
+
+    /** {@code true} si ese tipo de ficha usa un modelo propio en algún bando. */
+    public boolean hasCustomPieceModel(PieceType type) {
+        return hasCustomPieceModel(type, PieceColor.WHITE) || hasCustomPieceModel(type, PieceColor.BLACK);
+    }
+
+    public boolean hasCustomPieceModel(PieceType type, PieceColor color) { return panel.hasCustomShape(type, color); }
 
     // ---- Interacción y aspecto
 

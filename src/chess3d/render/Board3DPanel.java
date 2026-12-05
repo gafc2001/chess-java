@@ -89,9 +89,15 @@ public class Board3DPanel extends JPanel {
         repaint();
     }
 
-    /** Usa un modelo propio para ese tipo de ficha (uno por tipo). */
+    /** Usa un modelo propio para ese tipo de ficha en ambos bandos. */
     public void setCustomShape(PieceType type, Mesh shape) {
         design.setCustomShape(type, shape);
+        repaint();
+    }
+
+    /** Usa un modelo propio para ese tipo de ficha en un bando (uno por bando y tipo). */
+    public void setCustomShape(PieceType type, PieceColor color, Mesh shape) {
+        design.setCustomShape(type, color, shape);
         repaint();
     }
 
@@ -100,7 +106,12 @@ public class Board3DPanel extends JPanel {
         repaint();
     }
 
-    public boolean hasCustomShape(PieceType type) { return design.hasCustomShape(type); }
+    public void clearCustomShape(PieceType type, PieceColor color) {
+        design.clearCustomShape(type, color);
+        repaint();
+    }
+
+    public boolean hasCustomShape(PieceType type, PieceColor color) { return design.hasCustomShape(type, color); }
 
     public void setPiece(Square sq, PieceType type, PieceColor color) {
         types.put(sq, type);
