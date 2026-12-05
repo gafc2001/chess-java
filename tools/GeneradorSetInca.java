@@ -168,16 +168,16 @@ public class GeneradorSetInca {
     // ------------------------------------------------------------------ Piezas comunes
 
     /** Pedestal común, sin color propio: toma el color del bando (marfil o ébano). */
-    private static MeshBuilder pedestal() {
+    static MeshBuilder pedestal() {
         return new MeshBuilder().add(MeshBuilder.lathe(new double[][]{
                 {0, 0}, {0.36, 0}, {0.36, 0.05}, {0.33, 0.08}, {0.30, 0.10}, {0, 0.10}}, 16, BANDO));
     }
 
-    private static Mesh esfera(double r, double cx, double cy, double cz, Color c) {
+    static Mesh esfera(double r, double cx, double cy, double cz, Color c) {
         return elipsoide(r, r, r, cx, cy, cz, c);
     }
 
-    private static Mesh elipsoide(double rx, double ry, double rz, double cx, double cy, double cz, Color c) {
+    static Mesh elipsoide(double rx, double ry, double rz, double cx, double cy, double cz, Color c) {
         int n = 8;
         double[][] perfil = new double[n + 1][];
         for (int i = 0; i <= n; i++) {
@@ -189,14 +189,14 @@ public class GeneradorSetInca {
     }
 
     /** Disco de radio r y grosor t, de cara al frente (-Z), centrado en (cx, cy, cz). */
-    private static Mesh disco(double r, double t, double cx, double cy, double cz, Color c) {
+    static Mesh disco(double r, double t, double cx, double cy, double cz, Color c) {
         Mesh d = MeshBuilder.lathe(new double[][]{{0, 0}, {r, 0}, {r, t}, {0, t}}, 14, c);
         // rotación: el eje del disco (Y) pasa a apuntar a -Z
         return d.transformed(p -> new Vec3(p.x() + cx, p.z() + cy, -p.y() + cz + t / 2), null);
     }
 
     /** Silueta de estrella/sol con {@code puntas} picos (sentido antihorario). */
-    private static double[][] estrella(int puntas, double rExt, double rInt) {
+    static double[][] estrella(int puntas, double rExt, double rInt) {
         double[][] pts = new double[puntas * 2][];
         for (int i = 0; i < puntas * 2; i++) {
             double a = Math.PI / 2 + Math.PI * i / puntas;
@@ -206,7 +206,7 @@ public class GeneradorSetInca {
         return pts;
     }
 
-    private static Mesh mover(Mesh m, double dx, double dy, double dz) {
+    static Mesh mover(Mesh m, double dx, double dy, double dz) {
         UnaryOperator<Vec3> t = p -> new Vec3(p.x() + dx, p.y() + dy, p.z() + dz);
         return m.transformed(t, null);
     }
