@@ -7,6 +7,7 @@ import chess3d.api.Square;
 import chess3d.geometry.Mesh;
 import dominio.enums.TipoPieza;
 import dominio.modelos.Usuario;
+import infraestructura.almacenamiento.CatalogoSetsFichas;
 import infraestructura.almacenamiento.RepositorioFichasLocal;
 import presentacion.adaptadores.AdaptadorTablero3D;
 
@@ -17,7 +18,9 @@ import java.awt.*;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.io.File;
+import java.nio.file.Path;
 import java.util.EnumMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -37,6 +40,10 @@ public class VistaPersonalizarFichas extends JFrame {
     private final Map<TipoPieza, JLabel> etiquetasEstado = new EnumMap<>(TipoPieza.class);
     private final Map<TipoPieza, JButton> botonesQuitar = new EnumMap<>(TipoPieza.class);
     private final Map<TipoPieza, JButton> botonesCargar = new EnumMap<>(TipoPieza.class);
+    private final CatalogoSetsFichas catalogoSets = new CatalogoSetsFichas();
+    private final List<String> sets = catalogoSets.sets();
+    private JComboBox<String> comboSets;
+    private JButton botonAplicarSet;
     private File ultimaCarpeta;
 
     public VistaPersonalizarFichas() {
@@ -108,14 +115,16 @@ public class VistaPersonalizarFichas extends JFrame {
         cabecera.setBackground(Color.WHITE);
         JLabel titulo = new JLabel("PERSONALIZAR FICHAS 3D");
         titulo.setFont(new Font("Roboto Medium", Font.BOLD, 30));
-        JLabel subtitulo = new JLabel("<html><div style='width:430px'>Carga un modelo 3D (.obj) para cada tipo de ficha. Se ajusta solo "
-                + "a la casilla. Si el modelo trae colores (de vértice o de su archivo .mtl) se conservan; "
+        JLabel subtitulo = new JLabel("<html><div style='width:430px'>Elige un set completo o carga un modelo 3D (.obj) "
+                + "para cada tipo de ficha. Se ajusta solo a la casilla. Si el modelo trae colores (de vértice o de su archivo .mtl) se conservan; "
                 + "las partes sin color toman el color de cada bando. Solo puedes tener <b>un diseño por ficha</b>: "
                 + "cargar otro reemplaza al anterior.</div></html>");
         subtitulo.setFont(new Font("Roboto", Font.PLAIN, 14));
         cabecera.add(titulo);
         cabecera.add(Box.createVerticalStrut(8));
         cabecera.add(subtitulo);
+        cabecera.add(Box.createVerticalStrut(16));
+        cabecera.add(crearSelectorSet());
         panel.add(cabecera, BorderLayout.NORTH);
 
         JPanel filas = new JPanel(new GridBagLayout());
@@ -174,7 +183,88 @@ public class VistaPersonalizarFichas extends JFrame {
         return panel;
     }
 
+    /** Selector para cambiar las seis fichas de una vez: el diseño predeterminado o un set listo para usar. */
+    private JPanel crearSelectorSet() {
+        JPanel selector = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+        selector.setBackground(Color.WHITE);
+        selector.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        JLabel etiqueta = new JLabel("Set completo:  ");
+        etiqueta.setFont(new Font("Roboto", Font.BOLD, 16));
+        selector.add(etiqueta);
+
+        comboSets = new JComboBox<>();
+        comboSets.addItem("Predeterminado");
+        for (String set : sets) comboSets.addItem(nombreSet(set));
+        comboSets.setFont(new Font("Roboto", Font.PLAIN, 14));
+        comboSets.setBackground(Color.WHITE);
+        selector.add(comboSets);
+        selector.add(Box.createHorizontalStrut(10));
+
+        botonAplicarSet = crearBoton("Aplicar set", true);
+        botonAplicarSet.addActionListener(e -> aplicarSet());
+        selector.add(botonAplicarSet);
+        return selector;
+    }
+
     // ------------------------------------------------------------------ Acciones
+
+    private void aplicarSet() {
+        int indice = comboSets.getSelectedIndex();
+        if (indice <= 0) {
+            quitarTodos();
+            return;
+        }
+        String set = sets.get(indice - 1);
+        Map<TipoPieza, Path> archivos = catalogoSets.archivos(set);
+        botonAplicarSet.setEnabled(false);
+        setCursor(Cursor.getPredefinedCursor(Cursor.WAIT_CURSOR));
+
+        // Se leen todos los modelos antes de guardar: si uno falla, no queda un set a medias
+        new SwingWorker<Map<TipoPieza, Mesh>, Void>() {
+            @Override protected Map<TipoPieza, Mesh> doInBackground() throws Exception {
+                Map<TipoPieza, Mesh> modelos = new EnumMap<>(TipoPieza.class);
+                for (Map.Entry<TipoPieza, Path> e : archivos.entrySet())
+                    modelos.put(e.getKey(), Board3DService.importModel(e.getValue()));
+                return modelos;
+            }
+
+            @Override protected void done() {
+                setCursor(Cursor.getDefaultCursor());
+                botonAplicarSet.setEnabled(true);
+                try {
+                    for (Map.Entry<TipoPieza, Mesh> e : get().entrySet()) {
+                        personalizarFichas.asignarDiseno(usuario, e.getKey(), Board3DService.exportModel(e.getValue()));
+                        vistaPrevia.setCustomPieceModel(AdaptadorTablero3D.aPieceType(e.getKey()), e.getValue());
+                        actualizarFila(e.getKey(), true);
+                    }
+                } catch (Exception ex) {
+                    Throwable causa = ex.getCause() != null ? ex.getCause() : ex;
+                    Map<TipoPieza, String> disenos = personalizarFichas.obtenerDisenos(usuario);
+                    for (TipoPieza t : TipoPieza.values()) actualizarFila(t, disenos.containsKey(t));
+                    JOptionPane.showMessageDialog(VistaPersonalizarFichas.this,
+                            "No se pudo aplicar el set " + nombreSet(set) + ":\n" + causa.getMessage(),
+                            "Set no válido", JOptionPane.ERROR_MESSAGE);
+                }
+            }
+        }.execute();
+    }
+
+    private void quitarTodos() {
+        int r = JOptionPane.showConfirmDialog(this,
+                "¿Quitar tus diseños y volver al predeterminado en todas las fichas?",
+                "Set predeterminado", JOptionPane.YES_NO_OPTION, JOptionPane.QUESTION_MESSAGE);
+        if (r != JOptionPane.YES_OPTION) return;
+        try {
+            for (TipoPieza tipo : TipoPieza.values()) {
+                personalizarFichas.quitarDiseno(usuario, tipo);
+                vistaPrevia.removeCustomPieceModel(AdaptadorTablero3D.aPieceType(tipo));
+                actualizarFila(tipo, false);
+            }
+        } catch (RuntimeException ex) {
+            JOptionPane.showMessageDialog(this, ex.getMessage(), "Error", JOptionPane.ERROR_MESSAGE);
+        }
+    }
 
     private void cargarDiseno(TipoPieza tipo) {
         JFileChooser selector = new JFileChooser(ultimaCarpeta);
@@ -277,6 +367,11 @@ public class VistaPersonalizarFichas extends JFrame {
         b.setBorder(BorderFactory.createCompoundBorder(new LineBorder(Color.BLACK, 2),
                 BorderFactory.createEmptyBorder(6, 12, 6, 12)));
         return b;
+    }
+
+    /** Nombre visible de un set a partir de su carpeta: {@code inca} → "Inca". */
+    private static String nombreSet(String carpeta) {
+        return carpeta.isEmpty() ? carpeta : Character.toUpperCase(carpeta.charAt(0)) + carpeta.substring(1);
     }
 
     private static String nombre(TipoPieza tipo) {
