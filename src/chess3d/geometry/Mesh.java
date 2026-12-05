@@ -32,6 +32,22 @@ public final class Mesh {
         return new Mesh(out, doubleSided);
     }
 
+    /**
+     * Copia movida/rotada en la que cada cara recibe el color que devuelve {@code colorFn}
+     * a partir de su color actual (que puede ser {@code null} = "sin color propio").
+     */
+    public Mesh mapped(UnaryOperator<Vec3> f, UnaryOperator<Color> colorFn) {
+        List<Face> out = new ArrayList<>(faces.size());
+        for (Face face : faces) out.add(face.transformed(f, colorFn.apply(face.color)));
+        return new Mesh(out, doubleSided);
+    }
+
+    /** {@code true} si alguna cara trae color propio (por ejemplo, un modelo pintado). */
+    public boolean hasOwnColors() {
+        for (Face f : faces) if (f.color != null) return true;
+        return false;
+    }
+
     public Mesh translated(Vec3 offset, Color color) {
         return transformed(p -> p.add(offset), color);
     }
