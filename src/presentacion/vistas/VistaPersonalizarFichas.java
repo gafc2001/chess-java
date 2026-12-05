@@ -10,6 +10,7 @@ import dominio.modelos.Usuario;
 import infraestructura.almacenamiento.CatalogoSetsFichas;
 import infraestructura.almacenamiento.RepositorioFichasLocal;
 import presentacion.adaptadores.AdaptadorTablero3D;
+import presentacion.carga.CacheModelos;
 
 import javax.swing.*;
 import javax.swing.border.LineBorder;
@@ -267,7 +268,9 @@ public class VistaPersonalizarFichas extends JFrame {
                 botonAplicarSet.setEnabled(true);
                 try {
                     for (Map.Entry<TipoPieza, Mesh> e : get().entrySet()) {
-                        personalizarFichas.asignarDiseno(usuario, color, e.getKey(), Board3DService.exportModel(e.getValue()));
+                        String obj = Board3DService.exportModel(e.getValue());
+                        personalizarFichas.asignarDiseno(usuario, color, e.getKey(), obj);
+                        CacheModelos.recordar(obj, e.getValue());
                         vistaPrevia.setCustomPieceModel(AdaptadorTablero3D.aPieceType(e.getKey()),
                                 AdaptadorTablero3D.aPieceColor(color), e.getValue());
                     }
@@ -325,7 +328,9 @@ public class VistaPersonalizarFichas extends JFrame {
                 boton.setEnabled(true);
                 try {
                     Mesh modelo = get();
-                    personalizarFichas.asignarDiseno(usuario, color, tipo, Board3DService.exportModel(modelo));
+                    String obj = Board3DService.exportModel(modelo);
+                    personalizarFichas.asignarDiseno(usuario, color, tipo, obj);
+                    CacheModelos.recordar(obj, modelo);
                     vistaPrevia.setCustomPieceModel(AdaptadorTablero3D.aPieceType(tipo),
                             AdaptadorTablero3D.aPieceColor(color), modelo);
                     seleccionarEnVistaPrevia(tipo, color);
@@ -370,8 +375,7 @@ public class VistaPersonalizarFichas extends JFrame {
     private void volverAlMenu() {
         if (Sesion.esInvitado()) {
             // Sin sesión no hay menú (usa la base de datos): se pasa directo a la partida
-            new VistaJuego().mostrar();
-            dispose();
+            VistaJuego.abrirLocal(this);
             return;
         }
         new VistaMenuPrincipal().mostrar();

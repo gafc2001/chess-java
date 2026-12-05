@@ -9,6 +9,9 @@ import aplicacion.Sesion;
 import dominio.modelos.Usuario;
 import infraestructura.persistencia.ServicioPartidaOnline;
 import infraestructura.persistencia.RepositorioUsuarioMySQL;
+import presentacion.controladores.ControladorLogin;
+import presentacion.carga.CacheModelos;
+import presentacion.carga.Cargador;
 import shared.utils.ImageUtil;
 
 public class VistaMenuPrincipal extends JFrame {
@@ -18,6 +21,8 @@ public class VistaMenuPrincipal extends JFrame {
     private JLabel jLabel_titulo;
 
     private Timer timerActividad;
+    /** Hay una consulta de actividad en curso: no se encola otra. */
+    private boolean consultando;
 
     public VistaMenuPrincipal() {
         initComponents();
@@ -27,6 +32,8 @@ public class VistaMenuPrincipal extends JFrame {
         ImageUtil.escalarImg(jLabel_logo, rutaLogo);
         
         iniciarTimerActividad();
+        // Mientras el usuario está en el menú, sus fichas 3D se preparan en segundo plano
+        CacheModelos.precargar(Sesion.usuario());
     }
 
     private void initComponents() {
@@ -77,17 +84,16 @@ public class VistaMenuPrincipal extends JFrame {
         gbc.insets = new Insets(30, 0, 15, 0);
 
         pnlCentro.add(crearBoton("JUGAR 1vs1", true, e -> {
-            new VistaJuego().mostrar();
-            dispose();
+            if (timerActividad != null) timerActividad.stop();
+            VistaJuego.abrirLocal(this);
         }), gbc);
-        
+
         gbc.insets = new Insets(15, 0, 15, 0);
         pnlCentro.add(crearBoton("JUGAR ONLINE", false, e -> {
             if (timerActividad != null) timerActividad.stop();
-            new DialogJugadoresActivos(this, (gameId, oponente, esCreador) -> {
-                new VistaJuego(gameId, oponente, esCreador).mostrar();
-                dispose();
-            }).setVisible(true);
+            new DialogJugadoresActivos(this, (gameId, oponente, esCreador) ->
+                    VistaJuego.abrirOnline(this, gameId, oponente, esCreador)
+            ).setVisible(true);
             if (timerActividad != null && this.isVisible()) {
                 timerActividad.start();
             }
@@ -101,10 +107,7 @@ public class VistaMenuPrincipal extends JFrame {
             new VistaPersonalizarFichas().mostrar();
             dispose();
         }), gbc);
-        pnlCentro.add(crearBoton("RANKING", false, e -> {
-            new VistaRanking().mostrar();
-            dispose();
-        }), gbc);
+        pnlCentro.add(crearBoton("RANKING", false, e -> VistaRanking.abrir(this)), gbc);
 
         if (Sesion.usuario().getEsAdmin()) {
             pnlCentro.add(crearBoton("CREAR USUARIO", false, e -> {
@@ -113,8 +116,9 @@ public class VistaMenuPrincipal extends JFrame {
             }), gbc);
         }
         pnlCentro.add(crearBoton("CERRAR SESIÓN", false, e -> {
-            new VistaLogin().mostrar();
-            dispose();
+            Sesion.cerrarSesion();
+            ControladorLogin.abrirLogin();   // login con su controlador (antes quedaba sin él)
+            dispose();                       // también detiene el timer de actividad
         }), gbc);
 
         jPanel_fondo.add(pnlCentro, BorderLayout.CENTER);
@@ -179,39 +183,48 @@ public class VistaMenuPrincipal extends JFrame {
     private void iniciarTimerActividad() {
         if (Sesion.usuario() == null) return;
         
-        ServicioPartidaOnline.actualizarAcceso(Sesion.usuario().getNombreUsuario());
-        
+        String miUsuario = Sesion.usuario().getNombreUsuario();
+        Cargador.enFondo(() -> ServicioPartidaOnline.actualizarAcceso(miUsuario));
+
         timerActividad = new Timer(3000, e -> {
-            if (Sesion.usuario() == null) return;
-            ServicioPartidaOnline.actualizarAcceso(Sesion.usuario().getNombreUsuario());
-            
-            java.util.List<String[]> invs = ServicioPartidaOnline.buscarInvitacionesRecibidas(Sesion.usuario().getNombreUsuario());
-            if (!invs.isEmpty()) {
-                timerActividad.stop();
-                String[] inv = invs.get(0);
-                String idPartida = inv[0];
-                String retador = inv[1];
-                
-                int rpta = JOptionPane.showConfirmDialog(
-                    this,
-                    "El jugador '" + retador + "' te invita a jugar online. ¿Aceptas?",
-                    "Invitación Online Recibida",
-                    JOptionPane.YES_NO_OPTION,
-                    JOptionPane.QUESTION_MESSAGE
-                );
-                
-                if (rpta == JOptionPane.YES_OPTION) {
-                    ServicioPartidaOnline.responderInvitacion(idPartida, true);
-                    Usuario retadorUsuario = new RepositorioUsuarioMySQL().buscarPorNombreUsuario(retador);
-                    new VistaJuego(idPartida, retadorUsuario, false).mostrar();
-                    dispose();
-                } else {
-                    ServicioPartidaOnline.responderInvitacion(idPartida, false);
-                    timerActividad.start();
-                }
-            }
+            if (Sesion.usuario() == null || consultando) return;
+            consultando = true;
+            // Consulta en segundo plano: si el servidor tarda, el menú no se traba
+            Cargador.enFondo(() -> {
+                ServicioPartidaOnline.actualizarAcceso(miUsuario);
+                return ServicioPartidaOnline.buscarInvitacionesRecibidas(miUsuario);
+            }, invs -> {
+                consultando = false;
+                if (isDisplayable() && timerActividad.isRunning()) procesarInvitaciones(invs);
+            }, error -> consultando = false);
         });
         timerActividad.start();
+    }
+
+    private void procesarInvitaciones(java.util.List<String[]> invs) {
+        if (invs.isEmpty()) return;
+        timerActividad.stop();
+        String[] inv = invs.get(0);
+        String idPartida = inv[0];
+        String retador = inv[1];
+
+        int rpta = JOptionPane.showConfirmDialog(
+            this,
+            "El jugador '" + retador + "' te invita a jugar online. ¿Aceptas?",
+            "Invitación Online Recibida",
+            JOptionPane.YES_NO_OPTION,
+            JOptionPane.QUESTION_MESSAGE
+        );
+
+        if (rpta == JOptionPane.YES_OPTION) {
+            Cargador.ejecutar(this, "Conectando con la partida...", () -> {
+                ServicioPartidaOnline.responderInvitacion(idPartida, true);
+                return new RepositorioUsuarioMySQL().buscarPorNombreUsuario(retador);
+            }, retadorUsuario -> VistaJuego.abrirOnline(this, idPartida, retadorUsuario, false));
+        } else {
+            Cargador.enFondo(() -> ServicioPartidaOnline.responderInvitacion(idPartida, false));
+            timerActividad.start();
+        }
     }
 
     @Override

@@ -12,6 +12,7 @@ import chess3d.geometry.Vec3;
 import chess3d.pieces.PieceDesign;
 
 import javax.swing.JPanel;
+import javax.swing.Timer;
 import java.awt.BasicStroke;
 import java.awt.Color;
 import java.awt.Dimension;
@@ -71,6 +72,25 @@ public class Board3DPanel extends JPanel {
 
     private record Hit(Shape shape, int squareIndex) { }
     private record Visible(Face face, double depth, boolean flip) { }
+    /** Malla colocada en una casilla, con la malla base y la elevación con que se calculó. */
+    private record Placed(Mesh base, double lift, Mesh mesh) { }
+
+    // Cachés de render: evitan crear miles de objetos en cada frame al girar la cámara
+    private final Map<Square, Placed> placedCache = new HashMap<>();
+    private final Map<Integer, Font> labelFonts = new HashMap<>();
+    private final List<Visible> visibleBuffer = new ArrayList<>();
+
+    /** {@code true} mientras se gira, se hace zoom o se mueve el ratón: se dibuja en calidad rápida. */
+    private boolean interacting;
+    /** Al quedarse quieto este tiempo, se vuelve a dibujar en calidad completa. */
+    private final Timer fullQuality = new Timer(150, e -> { interacting = false; repaint(); });
+
+    /** Pasa a calidad rápida y programa el repintado en calidad completa. */
+    private void fastFrame() {
+        interacting = true;
+        fullQuality.restart();
+        repaint();
+    }
 
     public Board3DPanel(Board3DTheme theme) {
         setPreferredSize(new Dimension(820, 680));
@@ -164,8 +184,12 @@ public class Board3DPanel extends JPanel {
     protected void paintComponent(Graphics g0) {
         super.paintComponent(g0);
         Graphics2D g = (Graphics2D) g0.create();
-        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-        g.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE);
+        // El antialiasing es ~2/3 del costo de un frame: mientras el usuario interactúa se dibuja
+        // sin él (fluido) y al quedarse quieto se repinta una vez con calidad completa.
+        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING,
+                interacting ? RenderingHints.VALUE_ANTIALIAS_OFF : RenderingHints.VALUE_ANTIALIAS_ON);
+        g.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL,
+                interacting ? RenderingHints.VALUE_STROKE_DEFAULT : RenderingHints.VALUE_STROKE_PURE);
         g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
         int w = getWidth(), h = getHeight();
 
@@ -196,15 +220,28 @@ public class Board3DPanel extends JPanel {
         drawLabels(g);
 
         // 4) Piezas, de la más lejana a la más cercana
+        placedCache.keySet().retainAll(types.keySet());       // olvida casillas que quedaron vacías
         List<Square> order = new ArrayList<>(types.keySet());
         order.sort(Comparator.comparingDouble((Square s) -> depth(center(s))).reversed());
         for (Square sq : order) {
-            double lift = sq.equals(selected) ? LIFT_SELECTED : 0;
-            Mesh placed = design.mesh(types.get(sq), colors.get(sq))
-                                .translated(center(sq).add(new Vec3(0, lift, 0)), null);
-            drawSorted(g, placed, sq.index());
+            drawSorted(g, placedMesh(sq), sq.index());
         }
         g.dispose();
+    }
+
+    /**
+     * Malla de la ficha ya colocada en su casilla. Se reutiliza entre frames y solo se recalcula si
+     * cambia la ficha, su diseño o si se selecciona/deselecciona: girar la cámara no crea mallas nuevas.
+     */
+    private Mesh placedMesh(Square sq) {
+        Mesh base = design.mesh(types.get(sq), colors.get(sq));
+        double lift = sq.equals(selected) ? LIFT_SELECTED : 0;
+        Placed p = placedCache.get(sq);
+        if (p == null || p.base != base || p.lift != lift) {
+            p = new Placed(base, lift, base.translated(center(sq).add(new Vec3(0, lift, 0)), null));
+            placedCache.put(sq, p);
+        }
+        return p.mesh;
     }
 
     private void updateCamera(int w, int h) {
@@ -225,7 +262,8 @@ public class Board3DPanel extends JPanel {
     private void drawSorted(Graphics2D g, Mesh mesh, int squareIndex) {
         List<Face> faces = mesh.faces();
         boolean doubleSided = mesh.isDoubleSided();
-        List<Visible> vis = new ArrayList<>(faces.size());
+        List<Visible> vis = visibleBuffer;      // se reutiliza: no se crea una lista por pieza y frame
+        vis.clear();
         for (Face f : faces) {
             boolean back = f.normal.dot(cam.sub(f.center)) <= 0;
             if (back && !doubleSided) continue;                      // cara trasera
@@ -233,6 +271,7 @@ public class Board3DPanel extends JPanel {
         }
         vis.sort((a, b) -> Double.compare(b.depth, a.depth));
         for (Visible v : vis) drawFace(g, v.face, squareIndex, v.flip);
+        vis.clear();                            // no retiene caras entre frames
     }
 
     private void drawFace(Graphics2D g, Face f, int squareIndex) {
@@ -291,7 +330,8 @@ public class Board3DPanel extends JPanel {
         double z = d.dot(forward);
         if (z < 0.1) return;
         int size = (int) Math.max(8, focal * 0.30 / z);
-        g.setFont(new Font(Font.SANS_SERIF, Font.BOLD, size));
+        if (labelFonts.size() > 64) labelFonts.clear();       // tamaños de muchas ventanas/zooms: tope
+        g.setFont(labelFonts.computeIfAbsent(size, t -> new Font(Font.SANS_SERIF, Font.BOLD, t)));
         FontMetrics fm = g.getFontMetrics();
         double sx = cx + focal * d.dot(right) / z;
         double sy = cy - focal * d.dot(up) / z;
@@ -327,7 +367,7 @@ public class Board3DPanel extends JPanel {
                 yaw -= dx * 0.01;
                 pitch = Math.max(Math.toRadians(12), Math.min(Math.toRadians(88), pitch + dy * 0.006));
                 last = e.getPoint();
-                repaint();
+                fastFrame();
             }
 
             @Override public void mouseReleased(MouseEvent e) {
@@ -340,14 +380,14 @@ public class Board3DPanel extends JPanel {
 
             @Override public void mouseMoved(MouseEvent e) {
                 Square sq = pick(e.getPoint());
-                if (sq == null ? hover != null : !sq.equals(hover)) { hover = sq; repaint(); }
+                if (sq == null ? hover != null : !sq.equals(hover)) { hover = sq; fastFrame(); }
             }
 
             @Override public void mouseExited(MouseEvent e) { hover = null; repaint(); }
 
             @Override public void mouseWheelMoved(MouseWheelEvent e) {
                 distance = Math.max(8, Math.min(26, distance * (1 + 0.08 * e.getPreciseWheelRotation())));
-                repaint();
+                fastFrame();
             }
         };
         addMouseListener(m);

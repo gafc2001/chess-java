@@ -38,8 +38,8 @@ public class Sesion {
         return getInstancia().usuario;
     }
 
-    public void cerrarSesion() {
-        this.usuario = null;
-        this.invitado = false;
+    public static void cerrarSesion() {
+        getInstancia().usuario = null;
+        getInstancia().invitado = false;
     }
 }

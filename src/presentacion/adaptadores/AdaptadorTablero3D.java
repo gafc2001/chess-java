@@ -4,11 +4,13 @@ import chess3d.Board3DService;
 import chess3d.api.PieceColor;
 import chess3d.api.PieceType;
 import chess3d.api.Square;
+import chess3d.geometry.Mesh;
 import dominio.enums.Color;
 import dominio.enums.TipoPieza;
 import dominio.modelos.Posicion;
 import dominio.modelos.Tablero;
 import dominio.modelos.piezas.Pieza;
+import presentacion.carga.CacheModelos;
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -52,6 +54,7 @@ public final class AdaptadorTablero3D {
 
     /**
      * Aplica a la vista 3D los diseños personalizados (bando → (tipo → contenido OBJ)).
+     * Usa {@link CacheModelos}: un diseño ya procesado antes no se vuelve a procesar.
      * Un diseño dañado se ignora y esa ficha conserva el diseño predeterminado.
      */
     public static void aplicarDisenos(Board3DService vista, Map<Color, Map<TipoPieza, String>> disenos) {
@@ -59,10 +62,19 @@ public final class AdaptadorTablero3D {
             for (Map.Entry<TipoPieza, String> e : bando.getValue().entrySet()) {
                 try {
                     vista.setCustomPieceModel(aPieceType(e.getKey()), aPieceColor(bando.getKey()),
-                            Board3DService.importModel(e.getValue()));
+                            CacheModelos.modelo(e.getValue()));
                 } catch (IOException | RuntimeException ex) {
                     System.err.println("Diseño de " + e.getKey() + " (" + bando.getKey() + ") ignorado: " + ex.getMessage());
                 }
+            }
+        }
+    }
+
+    /** Aplica diseños ya procesados (bando → (tipo → modelo)), p. ej. los de {@link CacheModelos#disenosDe}. */
+    public static void aplicarModelos(Board3DService vista, Map<Color, Map<TipoPieza, Mesh>> modelos) {
+        for (Map.Entry<Color, Map<TipoPieza, Mesh>> bando : modelos.entrySet()) {
+            for (Map.Entry<TipoPieza, Mesh> e : bando.getValue().entrySet()) {
+                vista.setCustomPieceModel(aPieceType(e.getKey()), aPieceColor(bando.getKey()), e.getValue());
             }
         }
     }

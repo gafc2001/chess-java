@@ -4,6 +4,7 @@ import dominio.modelos.ArbolRanking;
 import dominio.modelos.Usuario;
 import dominio.puertos.RepositorioUsuario;
 import infraestructura.persistencia.RepositorioUsuarioMySQL;
+import presentacion.carga.Cargador;
 import shared.utils.ImageUtil;
 import java.awt.*;
 import java.awt.event.*;
@@ -16,9 +17,24 @@ public class VistaRanking extends JFrame {
     private final List<Usuario> usuarios;
     private JPanel pnlRanking;
 
+    /** Consulta los usuarios en segundo plano (con pantalla de carga), abre el ranking y cierra {@code anterior}. */
+    public static void abrir(Window anterior) {
+        Cargador.ejecutar(anterior, "Cargando ranking...", () -> {
+            RepositorioUsuario repo = new RepositorioUsuarioMySQL();
+            return repo.obtenerUsuarios();
+        }, usuarios -> {
+            new VistaRanking(usuarios).mostrar();
+            if (anterior != null) anterior.dispose();
+        });
+    }
+
+    /** Prefiere {@link #abrir}: este constructor consulta la base de datos en el hilo de la interfaz. */
     public VistaRanking() {
-        RepositorioUsuario repo = new RepositorioUsuarioMySQL();
-        this.usuarios = repo.obtenerUsuarios();
+        this(new RepositorioUsuarioMySQL().obtenerUsuarios());
+    }
+
+    private VistaRanking(List<Usuario> usuarios) {
+        this.usuarios = usuarios;
         initComponents();
         cargarRanking();
     }

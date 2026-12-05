@@ -5,6 +5,7 @@ import dominio.modelos.Usuario;
 import dominio.puertos.RepositorioUsuario;
 import infraestructura.persistencia.RepositorioUsuarioMySQL;
 import infraestructura.persistencia.ServicioPartidaOnline;
+import presentacion.carga.Cargador;
 
 import javax.swing.*;
 import javax.swing.table.DefaultTableModel;
@@ -29,6 +30,9 @@ public class DialogJugadoresActivos extends JDialog {
     private List<Usuario> jugadoresActivos = new ArrayList<>();
     private Timer timerRefrescarJugadores;
     private Timer timerChequearRespuesta;
+    /** Consultas en curso: no se encola otra igual hasta que termine. */
+    private boolean consultando;
+    private boolean consultandoRespuesta;
     
     private String gameIdActual;
     private Usuario oponenteActual;
@@ -127,9 +131,17 @@ public class DialogJugadoresActivos extends JDialog {
             return;
         }
         
+        if (consultando) return;
+        consultando = true;
         String miUsuario = Sesion.usuario().getNombreUsuario();
-        List<Usuario> activos = ServicioPartidaOnline.obtenerUsuariosActivos(miUsuario);
-        
+        // Consulta en segundo plano: la ventana no se traba si el servidor tarda
+        Cargador.enFondo(() -> ServicioPartidaOnline.obtenerUsuariosActivos(miUsuario), activos -> {
+            consultando = false;
+            if (isDisplayable() && gameIdActual == null) mostrarJugadores(activos);
+        }, error -> consultando = false);
+    }
+
+    private void mostrarJugadores(List<Usuario> activos) {
         jugadoresActivos.clear();
         jugadoresActivos.addAll(activos);
         
@@ -163,7 +175,11 @@ public class DialogJugadoresActivos extends JDialog {
         lblStatus.setText("Enviando invitación a " + oponenteActual.getNombreUsuario() + "...");
         
         // Create invitation in database
-        ServicioPartidaOnline.crearInvitacion(gameIdActual, Sesion.usuario().getNombreUsuario(), oponenteActual.getNombreUsuario());
+        String idPartida = gameIdActual;
+        String creador = Sesion.usuario().getNombreUsuario();
+        String oponente = oponenteActual.getNombreUsuario();
+        // Se encola antes que las consultas de respuesta: siempre se crea primero
+        Cargador.enFondo(() -> ServicioPartidaOnline.crearInvitacion(idPartida, creador, oponente));
         
         // Start polling for acceptance
         timerChequearRespuesta = new Timer(1500, e -> chequearRespuesta());
@@ -173,9 +189,17 @@ public class DialogJugadoresActivos extends JDialog {
     }
 
     private void chequearRespuesta() {
-        if (gameIdActual == null) return;
-        
-        ServicioPartidaOnline.PartidaOnlineInfo partida = ServicioPartidaOnline.obtenerPartida(gameIdActual);
+        if (gameIdActual == null || consultandoRespuesta) return;
+        consultandoRespuesta = true;
+        String idPartida = gameIdActual;
+        Cargador.enFondo(() -> ServicioPartidaOnline.obtenerPartida(idPartida), partida -> {
+            consultandoRespuesta = false;
+            // Se descarta si se canceló la invitación mientras llegaba la respuesta
+            if (isDisplayable() && idPartida.equals(gameIdActual)) procesarRespuesta(partida);
+        }, error -> consultandoRespuesta = false);
+    }
+
+    private void procesarRespuesta(ServicioPartidaOnline.PartidaOnlineInfo partida) {
         if (partida == null) return;
         
         if ("EN_PROGRESO".equals(partida.estado)) {
@@ -211,7 +235,9 @@ public class DialogJugadoresActivos extends JDialog {
             timerChequearRespuesta.stop();
         }
         if (gameIdActual != null) {
-            ServicioPartidaOnline.responderInvitacion(gameIdActual, false); // Mark as rejected/cancel
+            String idPartida = gameIdActual;
+            gameIdActual = null;   // descarta una respuesta que llegue tarde
+            Cargador.enFondo(() -> ServicioPartidaOnline.responderInvitacion(idPartida, false)); // Mark as rejected/cancel
         }
     }
 }
