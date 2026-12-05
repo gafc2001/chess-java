@@ -15,6 +15,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -27,7 +28,13 @@ import java.util.Set;
  *   <li>Se pone de pie: el eje más alto pasa a ser la vertical.</li>
  *   <li>Se centra sobre el origen, apoyado en y=0, con altura 1.</li>
  * </ol>
- * Lo que se escribe con {@link #write} ya está preparado y se vuelve a leer sin cambios.
+ *
+ * <p><b>Colores.</b> Se leen de dos formas: colores de vértice ({@code v x y z r g b}) y
+ * materiales ({@code usemtl} + el {@code .mtl} indicado en {@code mtllib}, color {@code Kd}).
+ * Las caras sin color quedan con color {@code null}: el juego las pinta con el color del bando.
+ * Al escribir, los colores se guardan como colores de vértice, así el diseño cabe en UN archivo.
+ *
+ * <p>Lo que se escribe con {@link #write} ya está preparado y se vuelve a leer sin cambios.
  */
 public final class ObjIO {
 
@@ -40,24 +47,33 @@ public final class ObjIO {
 
     private ObjIO() { }
 
-    /** Lee y prepara un archivo OBJ. Lanza {@link IOException} si no es válido. */
+    /** Lee y prepara un archivo OBJ (y su .mtl si lo tiene al lado). */
     public static Mesh read(Path file) throws IOException {
         if (Files.size(file) > MAX_FILE_BYTES)
             throw new IOException("El archivo es demasiado grande (máximo " + MAX_FILE_BYTES / (1024 * 1024) + " MB).");
+        Path dir = file.toAbsolutePath().getParent();
         try (Reader r = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
-            return read(r);
+            return read(r, dir);
         } catch (java.nio.charset.MalformedInputException e) {
             try (Reader r = Files.newBufferedReader(file, StandardCharsets.ISO_8859_1)) {
-                return read(r);
+                return read(r, dir);
             }
         }
     }
 
-    public static Mesh read(String objText) throws IOException { return read(new StringReader(objText)); }
+    public static Mesh read(String objText) throws IOException { return read(new StringReader(objText), null); }
 
-    public static Mesh read(Reader reader) throws IOException {
-        List<double[]> verts = new ArrayList<>();
+    public static Mesh read(Reader reader) throws IOException { return read(reader, null); }
+
+    /**
+     * @param baseDir carpeta donde buscar el {@code .mtl}; {@code null} = ignorar materiales externos.
+     */
+    public static Mesh read(Reader reader, Path baseDir) throws IOException {
+        List<double[]> verts = new ArrayList<>();          // x, y, z  [, r, g, b]
         List<int[]> faces = new ArrayList<>();
+        List<Color> faceColors = new ArrayList<>();
+        Map<String, Color> materials = new HashMap<>();
+        Color currentMaterial = null;
         boolean normalized = false;
 
         BufferedReader br = new BufferedReader(reader);
@@ -71,7 +87,11 @@ public final class ObjIO {
                 String[] t = line.split("\\s+");
                 if (t.length < 4) throw new IOException("Vértice mal formado en la línea " + lineNo);
                 try {
-                    verts.add(new double[]{Double.parseDouble(t[1]), Double.parseDouble(t[2]), Double.parseDouble(t[3])});
+                    if (t.length >= 7) {
+                        verts.add(new double[]{num(t[1]), num(t[2]), num(t[3]), num(t[4]), num(t[5]), num(t[6])});
+                    } else {
+                        verts.add(new double[]{num(t[1]), num(t[2]), num(t[3])});
+                    }
                 } catch (NumberFormatException e) {
                     throw new IOException("Número no válido en la línea " + lineNo);
                 }
@@ -87,17 +107,24 @@ public final class ObjIO {
                     if (idx[i - 1] < 0 || idx[i - 1] >= verts.size())
                         throw new IOException("La cara de la línea " + lineNo + " usa un vértice inexistente");
                 }
-                if (idx.length >= 3) faces.add(idx);
+                if (idx.length >= 3) {
+                    faces.add(idx);
+                    faceColors.add(currentMaterial != null ? currentMaterial : vertexColor(verts, idx));
+                }
+            } else if (line.startsWith("mtllib ") && baseDir != null) {
+                loadMaterials(baseDir.resolve(line.substring(7).trim()), materials);
+            } else if (line.startsWith("usemtl ")) {
+                currentMaterial = materials.get(line.substring(7).trim());
             }
         }
         if (faces.isEmpty()) throw new IOException("El archivo no contiene caras 3D.");
 
         if (faces.size() > MAX_FACES) {
             for (int res = 64; res >= 4 && faces.size() > MAX_FACES; res -= 4) {
-                Object[] simplified = cluster(verts, faces, res);
-                @SuppressWarnings("unchecked") List<double[]> sv = (List<double[]>) simplified[0];
-                @SuppressWarnings("unchecked") List<int[]> sf = (List<int[]>) simplified[1];
-                if (sf.size() <= MAX_FACES || res <= 8) { verts = sv; faces = sf; }
+                Simplified s = cluster(verts, faces, faceColors, res);
+                if (s.faces.size() <= MAX_FACES || res <= 8) {
+                    verts = s.verts; faces = s.faces; faceColors = s.colors;
+                }
             }
             if (faces.isEmpty()) throw new IOException("El modelo no se pudo simplificar.");
         }
@@ -105,26 +132,32 @@ public final class ObjIO {
         if (!normalized) normalize(verts);
 
         List<Face> out = new ArrayList<>(faces.size());
-        for (int[] f : faces) {
+        for (int k = 0; k < faces.size(); k++) {
+            int[] f = faces.get(k);
             Vec3[] pts = new Vec3[f.length];
             for (int i = 0; i < f.length; i++) {
                 double[] v = verts.get(f[i]);
                 pts[i] = new Vec3(v[0], v[1], v[2]);
             }
-            out.add(new Face(Color.LIGHT_GRAY, pts));
+            out.add(new Face(faceColors.get(k), pts));
         }
         return new Mesh(out, true);
     }
 
-    /** Escribe la malla como OBJ (con la marca de "ya preparado"). */
+    /**
+     * Escribe la malla como OBJ (con la marca de "ya preparado"). Las caras con color se guardan
+     * con colores de vértice; las caras con color {@code null} sin color (= color del bando).
+     */
     public static String write(Mesh mesh) {
-        Map<Vec3, Integer> index = new LinkedHashMap<>();
+        record Key(Vec3 p, Color c) { }
+        Map<Key, Integer> index = new LinkedHashMap<>();
         StringBuilder fs = new StringBuilder();
         for (Face f : mesh.faces()) {
             fs.append('f');
             for (Vec3 p : f.points) {
-                Integer i = index.get(p);
-                if (i == null) { i = index.size() + 1; index.put(p, i); }
+                Key k = new Key(p, f.color);
+                Integer i = index.get(k);
+                if (i == null) { i = index.size() + 1; index.put(k, i); }
                 fs.append(' ').append(i);
             }
             fs.append('\n');
@@ -132,10 +165,61 @@ public final class ObjIO {
         StringBuilder sb = new StringBuilder();
         sb.append(MARK).append('\n');
         sb.append("# Diseño de ficha generado por chess3d: ").append(mesh.faces().size()).append(" caras\n");
-        for (Vec3 p : index.keySet())
-            sb.append(String.format(Locale.ROOT, "v %.5f %.5f %.5f%n", p.x(), p.y(), p.z()));
+        for (Key k : index.keySet()) {
+            Vec3 p = k.p();
+            if (k.c() == null) {
+                sb.append(String.format(Locale.ROOT, "v %.5f %.5f %.5f%n", p.x(), p.y(), p.z()));
+            } else {
+                sb.append(String.format(Locale.ROOT, "v %.5f %.5f %.5f %.4f %.4f %.4f%n", p.x(), p.y(), p.z(),
+                        k.c().getRed() / 255.0, k.c().getGreen() / 255.0, k.c().getBlue() / 255.0));
+            }
+        }
         sb.append(fs);
         return sb.toString();
+    }
+
+    // ------------------------------------------------------------------ Colores
+
+    private static double num(String s) { return Double.parseDouble(s); }
+
+    /** Color de una cara a partir de sus vértices: promedio de los que tienen color, o null. */
+    private static Color vertexColor(List<double[]> verts, int[] idx) {
+        double r = 0, g = 0, b = 0;
+        int n = 0;
+        for (int i : idx) {
+            double[] v = verts.get(i);
+            if (v.length >= 6) { r += v[3]; g += v[4]; b += v[5]; n++; }
+        }
+        if (n == 0) return null;
+        return toColor(r / n, g / n, b / n);
+    }
+
+    /** Acepta componentes 0..1 (lo estándar) o 0..255. */
+    private static Color toColor(double r, double g, double b) {
+        double scale = (r > 1 || g > 1 || b > 1) ? 1 : 255;
+        return new Color(clamp(r * scale), clamp(g * scale), clamp(b * scale));
+    }
+
+    private static int clamp(double v) { return (int) Math.round(Math.max(0, Math.min(255, v))); }
+
+    /** Lee los colores difusos (Kd) de un archivo .mtl. Si no existe, se ignora. */
+    private static void loadMaterials(Path mtl, Map<String, Color> out) {
+        if (!Files.isRegularFile(mtl)) return;
+        try {
+            if (Files.size(mtl) > MAX_FILE_BYTES) return;
+            String name = null;
+            for (String l : Files.readAllLines(mtl, StandardCharsets.ISO_8859_1)) {
+                l = l.trim();
+                if (l.startsWith("newmtl ")) {
+                    name = l.substring(7).trim();
+                } else if (l.startsWith("Kd ") && name != null) {
+                    String[] t = l.split("\\s+");
+                    if (t.length >= 4) out.put(name, toColor(num(t[1]), num(t[2]), num(t[3])));
+                }
+            }
+        } catch (IOException | NumberFormatException e) {
+            // Un .mtl dañado no impide usar la forma: las caras quedan sin color
+        }
     }
 
     // ------------------------------------------------------------------ Preparación
@@ -170,11 +254,14 @@ public final class ObjIO {
         }
     }
 
+    private record Simplified(List<double[]> verts, List<int[]> faces, List<Color> colors) { }
+
     /**
      * Simplificación por agrupación de vértices: divide el espacio en una rejilla res³,
      * fusiona los vértices de cada celda en su promedio y descarta las caras que se degeneran.
+     * Cada cara que sobrevive conserva su color.
      */
-    private static Object[] cluster(List<double[]> verts, List<int[]> faces, int res) {
+    private static Simplified cluster(List<double[]> verts, List<int[]> faces, List<Color> colors, int res) {
         double[] min = {Double.MAX_VALUE, Double.MAX_VALUE, Double.MAX_VALUE};
         double[] max = {-Double.MAX_VALUE, -Double.MAX_VALUE, -Double.MAX_VALUE};
         for (double[] v : verts) for (int k = 0; k < 3; k++) { min[k] = Math.min(min[k], v[k]); max[k] = Math.max(max[k], v[k]); }
@@ -198,10 +285,11 @@ public final class ObjIO {
         for (double[] s : sums) newVerts.add(new double[]{s[0] / s[3], s[1] / s[3], s[2] / s[3]});
 
         List<int[]> newFaces = new ArrayList<>();
+        List<Color> newColors = new ArrayList<>();
         Set<String> seen = new HashSet<>();
-        for (int[] f : faces) {
+        for (int k = 0; k < faces.size(); k++) {
             List<Integer> poly = new ArrayList<>();
-            for (int vi : f) {
+            for (int vi : faces.get(k)) {
                 int m = remap[vi];
                 if (poly.isEmpty() || poly.get(poly.size() - 1) != m) poly.add(m);
             }
@@ -209,9 +297,10 @@ public final class ObjIO {
             if (new HashSet<>(poly).size() < 3) continue;
             List<Integer> sorted = new ArrayList<>(poly);
             sorted.sort(null);
-            if (!seen.add(sorted.toString())) continue;
+            if (!seen.add(sorted + "|" + Objects.hashCode(colors.get(k)))) continue;
             newFaces.add(poly.stream().mapToInt(Integer::intValue).toArray());
+            newColors.add(colors.get(k));
         }
-        return new Object[]{newVerts, newFaces};
+        return new Simplified(newVerts, newFaces, newColors);
     }
 }

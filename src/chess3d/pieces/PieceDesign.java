@@ -104,8 +104,26 @@ public final class PieceDesign {
         double scale = s, cx = (b[0] + b[3]) / 2, cz = (b[2] + b[5]) / 2, y0 = b[1];
         // Las negras se giran 180° para que ambos bandos se miren de frente
         double turn = color == PieceColor.BLACK ? Math.PI : 0;
-        return shape.transformed(p -> new chess3d.geometry.Vec3(
-                (p.x() - cx) * scale, (p.y() - y0) * scale, (p.z() - cz) * scale).rotateY(turn), body);
+        return shape.mapped(p -> new chess3d.geometry.Vec3(
+                (p.x() - cx) * scale, (p.y() - y0) * scale, (p.z() - cz) * scale).rotateY(turn),
+                c -> paint(c, color, body));
+    }
+
+    /**
+     * Cuánto se oscurecen los colores propios de un modelo pintado en el bando negro (0 = nada,
+     * 1 = todo del color del bando). Así los dos bandos se distinguen aunque usen el mismo modelo.
+     */
+    public static final double BLACK_SIDE_SHADE = 0.45;
+
+    /** Color final de una cara: sin color propio → color del bando; pintada → su color (oscurecido en negras). */
+    private static Color paint(Color own, PieceColor side, Color body) {
+        if (own == null) return body;
+        if (side == PieceColor.WHITE) return own;
+        double t = BLACK_SIDE_SHADE;
+        return new Color(
+                (int) (own.getRed() + (body.getRed() - own.getRed()) * t),
+                (int) (own.getGreen() + (body.getGreen() - own.getGreen()) * t),
+                (int) (own.getBlue() + (body.getBlue() - own.getBlue()) * t));
     }
 
     private Mesh build(PieceType type, PieceColor color) {

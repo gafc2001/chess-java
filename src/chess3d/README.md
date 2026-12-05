@@ -64,4 +64,8 @@ String obj = Board3DService.exportModel(modelo);                   // texto OBJ 
 
 - Formato: Wavefront `.obj` (Blender, Tinkercad…). Máximo 30 MB; se simplifica a ≤ 900 caras.
 - Si el modelo viene con Z hacia arriba se endereza solo. Se escala a la altura de esa ficha.
-- Se pinta con el color de cada bando; las negras se giran 180° para mirar al rival.
+- Colores: se conservan los del modelo (colores de vértice `v x y z r g b` o materiales `.mtl` con `Kd`, buscado junto al .obj). Las caras sin color toman el color del bando y, en negras, los colores se oscurecen (`PieceDesign.BLACK_SIDE_SHADE`). Las negras se giran 180° para mirar al rival.
+
+## Set inca pintado
+
+`resources/modelos_ejemplo/inca/` incluye un set original de temática inca (guerrero, llama, sacerdote con tumi, templo, Coya y Sapa Inca) con colores. Se genera con `tools/GeneradorSetInca.java`.

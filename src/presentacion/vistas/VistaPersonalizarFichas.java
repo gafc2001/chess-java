@@ -109,7 +109,8 @@ public class VistaPersonalizarFichas extends JFrame {
         JLabel titulo = new JLabel("PERSONALIZAR FICHAS 3D");
         titulo.setFont(new Font("Roboto Medium", Font.BOLD, 30));
         JLabel subtitulo = new JLabel("<html><div style='width:430px'>Carga un modelo 3D (.obj) para cada tipo de ficha. Se ajusta solo "
-                + "a la casilla y se pinta con el color de cada bando. Solo puedes tener <b>un diseño por ficha</b>: "
+                + "a la casilla. Si el modelo trae colores (de vértice o de su archivo .mtl) se conservan; "
+                + "las partes sin color toman el color de cada bando. Solo puedes tener <b>un diseño por ficha</b>: "
                 + "cargar otro reemplaza al anterior.</div></html>");
         subtitulo.setFont(new Font("Roboto", Font.PLAIN, 14));
         cabecera.add(titulo);
