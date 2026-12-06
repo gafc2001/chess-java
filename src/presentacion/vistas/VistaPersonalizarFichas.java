@@ -10,15 +10,19 @@ import dominio.modelos.Usuario;
 import infraestructura.almacenamiento.CatalogoSetsFichas;
 import infraestructura.almacenamiento.RepositorioFichasLocal;
 import presentacion.adaptadores.AdaptadorTablero3D;
+import presentacion.carga.CacheModelos;
+import shared.utils.Sonidos;
 
 import javax.swing.*;
 import javax.swing.border.LineBorder;
 import javax.swing.filechooser.FileNameExtensionFilter;
 import java.awt.*;
+import java.awt.event.KeyEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.io.File;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
@@ -41,7 +45,19 @@ public class VistaPersonalizarFichas extends JFrame {
     private final Map<TipoPieza, JButton> botonesQuitar = new EnumMap<>(TipoPieza.class);
     private final Map<TipoPieza, JButton> botonesCargar = new EnumMap<>(TipoPieza.class);
     private final CatalogoSetsFichas catalogoSets = new CatalogoSetsFichas();
-    private final List<String> sets = catalogoSets.sets();
+    private final List<String> sets = new ArrayList<>(catalogoSets.sets());
+
+    // ---- Easter egg: código Konami (↑ ↑ ↓ ↓ ← → ← → B A) desbloquea el set galáctico
+    private static final int[] CODIGO_KONAMI = {
+            KeyEvent.VK_UP, KeyEvent.VK_UP, KeyEvent.VK_DOWN, KeyEvent.VK_DOWN,
+            KeyEvent.VK_LEFT, KeyEvent.VK_RIGHT, KeyEvent.VK_LEFT, KeyEvent.VK_RIGHT,
+            KeyEvent.VK_B, KeyEvent.VK_A};
+    /** Desbloqueado durante toda la ejecución del juego: al volver a esta pantalla sigue visible. */
+    private static boolean galacticoDesbloqueado;
+    /** Cuántas teclas seguidas del código se llevan acertadas. */
+    private int progresoKonami;
+    /** Escucha las teclas de toda la ventana, tenga el foco el componente que sea. */
+    private final KeyEventDispatcher detectorKonami = this::detectarKonami;
     private JComboBox<String> comboSets;
     private JButton botonAplicarSet;
     /** Bando que se está personalizando: el set y las filas de abajo se aplican solo a él. */
@@ -59,6 +75,7 @@ public class VistaPersonalizarFichas extends JFrame {
         vistaPrevia.loadFen(FEN_MUESTRA);
         AdaptadorTablero3D.aplicarDisenos(vistaPrevia, personalizarFichas.obtenerDisenos(usuario));
         refrescarFilas();
+        KeyboardFocusManager.getCurrentKeyboardFocusManager().addKeyEventDispatcher(detectorKonami);
     }
 
     private void initComponents() {
@@ -227,6 +244,8 @@ public class VistaPersonalizarFichas extends JFrame {
 
         comboSets = new JComboBox<>();
         comboSets.addItem("Predeterminado");
+        if (galacticoDesbloqueado && catalogoSets.existe(CatalogoSetsFichas.SET_GALACTICO))
+            sets.add(CatalogoSetsFichas.SET_GALACTICO);
         for (String set : sets) comboSets.addItem(nombreSet(set));
         comboSets.setFont(new Font("Roboto", Font.PLAIN, 14));
         comboSets.setBackground(Color.WHITE);
@@ -267,7 +286,9 @@ public class VistaPersonalizarFichas extends JFrame {
                 botonAplicarSet.setEnabled(true);
                 try {
                     for (Map.Entry<TipoPieza, Mesh> e : get().entrySet()) {
-                        personalizarFichas.asignarDiseno(usuario, color, e.getKey(), Board3DService.exportModel(e.getValue()));
+                        String obj = Board3DService.exportModel(e.getValue());
+                        personalizarFichas.asignarDiseno(usuario, color, e.getKey(), obj);
+                        CacheModelos.recordar(obj, e.getValue());
                         vistaPrevia.setCustomPieceModel(AdaptadorTablero3D.aPieceType(e.getKey()),
                                 AdaptadorTablero3D.aPieceColor(color), e.getValue());
                     }
@@ -325,7 +346,9 @@ public class VistaPersonalizarFichas extends JFrame {
                 boton.setEnabled(true);
                 try {
                     Mesh modelo = get();
-                    personalizarFichas.asignarDiseno(usuario, color, tipo, Board3DService.exportModel(modelo));
+                    String obj = Board3DService.exportModel(modelo);
+                    personalizarFichas.asignarDiseno(usuario, color, tipo, obj);
+                    CacheModelos.recordar(obj, modelo);
                     vistaPrevia.setCustomPieceModel(AdaptadorTablero3D.aPieceType(tipo),
                             AdaptadorTablero3D.aPieceColor(color), modelo);
                     seleccionarEnVistaPrevia(tipo, color);
@@ -370,8 +393,7 @@ public class VistaPersonalizarFichas extends JFrame {
     private void volverAlMenu() {
         if (Sesion.esInvitado()) {
             // Sin sesión no hay menú (usa la base de datos): se pasa directo a la partida
-            new VistaJuego().mostrar();
-            dispose();
+            VistaJuego.abrirLocal(this);
             return;
         }
         new VistaMenuPrincipal().mostrar();
@@ -422,7 +444,54 @@ public class VistaPersonalizarFichas extends JFrame {
 
     /** Nombre visible de un set a partir de su carpeta: {@code inca} → "Inca". */
     private static String nombreSet(String carpeta) {
+        if (carpeta.equals(CatalogoSetsFichas.SET_GALACTICO)) return "Galáctico (secreto)";   // sin símbolos: no todas las fuentes los tienen
         return carpeta.isEmpty() ? carpeta : Character.toUpperCase(carpeta.charAt(0)) + carpeta.substring(1);
+    }
+
+    // ------------------------------------------------------------------ Código Konami
+
+    /**
+     * Sigue la secuencia ↑ ↑ ↓ ↓ ← → ← → B A mientras esta ventana está activa. Una tecla equivocada
+     * reinicia la cuenta (si es ↑, cuenta como el inicio de un nuevo intento). Nunca consume la tecla.
+     */
+    private boolean detectarKonami(KeyEvent e) {
+        if (e.getID() != KeyEvent.KEY_PRESSED || !isActive()) return false;
+        int tecla = e.getKeyCode();
+        if (tecla == CODIGO_KONAMI[progresoKonami]) {
+            progresoKonami++;
+        } else {
+            // Un ↑ fuera de lugar empieza un intento nuevo; tras ↑ ↑, otro ↑ deja la cuenta en ↑ ↑
+            progresoKonami = tecla != KeyEvent.VK_UP ? 0 : (progresoKonami == 2 ? 2 : 1);
+        }
+        if (progresoKonami == CODIGO_KONAMI.length) {
+            progresoKonami = 0;
+            SwingUtilities.invokeLater(this::desbloquearGalactico);
+        }
+        return false;
+    }
+
+    /** Suena el efecto y el set galáctico aparece (seleccionado) en el selector de sets. */
+    private void desbloquearGalactico() {
+        if (!catalogoSets.existe(CatalogoSetsFichas.SET_GALACTICO)) {
+            System.err.println("Código Konami correcto, pero no se encontró el set galáctico");
+            return;
+        }
+        Sonidos.reproducirDesbloqueo();
+        galacticoDesbloqueado = true;
+        int indice = sets.indexOf(CatalogoSetsFichas.SET_GALACTICO);
+        if (indice < 0) {
+            sets.add(CatalogoSetsFichas.SET_GALACTICO);
+            comboSets.addItem(nombreSet(CatalogoSetsFichas.SET_GALACTICO));
+            indice = sets.size() - 1;
+        }
+        comboSets.setSelectedIndex(indice + 1);   // +1: la primera opción es "Predeterminado"
+        comboSets.requestFocusInWindow();
+    }
+
+    @Override
+    public void dispose() {
+        KeyboardFocusManager.getCurrentKeyboardFocusManager().removeKeyEventDispatcher(detectorKonami);
+        super.dispose();
     }
 
     private static String nombre(TipoPieza tipo) {

@@ -20,9 +20,13 @@ import infraestructura.persistencia.RepositorioUsuarioMySQL;
 import infraestructura.persistencia.ServicioPartidaOnline;
 import chess3d.Board3DService;
 import chess3d.api.PieceColor;
+import chess3d.geometry.Mesh;
+import dominio.enums.TipoPieza;
 import presentacion.adaptadores.AdaptadorTablero3D;
-import aplicacion.casosuso.PersonalizarFichas;
-import infraestructura.almacenamiento.RepositorioFichasLocal;
+import presentacion.carga.CacheModelos;
+import presentacion.carga.Cargador;
+import java.util.Map;
+import java.util.function.Function;
 
 public class VistaJuego extends JFrame {
 
@@ -56,13 +60,52 @@ public class VistaJuego extends JFrame {
     private final Color colorClaro = new Color(240, 217, 181);
     private final Color colorOscuro = new Color(181, 136, 99);
 
+    /** Diseños 3D del usuario ya procesados; solo se usan al construir la ventana. */
+    private Map<dominio.enums.Color, Map<TipoPieza, Mesh>> modelos3D;
+    /** Sube con cada cambio local de la partida online: descarta lecturas de la BD que quedaron viejas. */
+    private int versionLocal;
+    /** Hay una consulta de sincronización en curso: no se encola otra. */
+    private boolean sincronizando;
+
+    // ------------------------------------------------------------------ Apertura con pantalla de carga
+
+    /**
+     * Abre una partida local. Los diseños 3D se preparan en segundo plano con pantalla de carga
+     * (casi instantáneo si ya se precargaron) y luego se cierra {@code anterior}.
+     */
+    public static void abrirLocal(Window anterior) {
+        abrir(anterior, modelos -> new VistaJuego(modelos));
+    }
+
+    /** Abre una partida online (ver {@link #abrirLocal}). */
+    public static void abrirOnline(Window anterior, String idPartida, Usuario oponente, boolean esCreador) {
+        abrir(anterior, modelos -> new VistaJuego(idPartida, oponente, esCreador, modelos));
+    }
+
+    private static void abrir(Window anterior,
+                              Function<Map<dominio.enums.Color, Map<TipoPieza, Mesh>>, VistaJuego> crear) {
+        Usuario usuario = Sesion.usuario();
+        Cargador.ejecutar(anterior, "Preparando el tablero...", () -> CacheModelos.disenosDe(usuario), modelos -> {
+            crear.apply(modelos).mostrar();
+            if (anterior != null) anterior.dispose();
+        });
+    }
+
+    // ------------------------------------------------------------------ Constructores
+
+    /** Partida local. Prefiere {@link #abrirLocal}, que no congela la interfaz. */
     public VistaJuego() {
+        this(CacheModelos.disenosDe(Sesion.usuario()));
+    }
+
+    private VistaJuego(Map<dominio.enums.Color, Map<TipoPieza, Mesh>> modelos) {
         this.esOnline = false;
+        this.modelos3D = modelos;
         Usuario u1 = Sesion.usuario();
         Usuario u2 = new Usuario("jugador2", "Jugador", "Dos", "pass2");
         gestionarJuego = new GestionarJuego();
         gestionarJuego.crearPartida(u1, u2);
-        
+
         initComponents();
         inicializarTablero();
         actualizarTablero();
@@ -70,17 +113,24 @@ public class VistaJuego extends JFrame {
         actualizarNombresJugadores();
     }
 
+    /** Partida online. Prefiere {@link #abrirOnline}, que no congela la interfaz. */
     public VistaJuego(String idPartida, Usuario oponente, boolean esCreador) {
+        this(idPartida, oponente, esCreador, CacheModelos.disenosDe(Sesion.usuario()));
+    }
+
+    private VistaJuego(String idPartida, Usuario oponente, boolean esCreador,
+                       Map<dominio.enums.Color, Map<TipoPieza, Mesh>> modelos) {
         this.esOnline = true;
         this.idPartidaOnline = idPartida;
         this.esCreador = esCreador;
-        
+        this.modelos3D = modelos;
+
         Usuario u1 = esCreador ? Sesion.usuario() : oponente;
         Usuario u2 = esCreador ? oponente : Sesion.usuario();
-        
+
         gestionarJuego = new GestionarJuego();
         gestionarJuego.crearPartida(u1, u2);
-        
+
         initComponents();
         inicializarTablero();
         actualizarTablero();
@@ -105,9 +155,9 @@ public class VistaJuego extends JFrame {
 
         tablero3D = new Board3DService();
         tablero3D.onSquareClicked(sq -> manejarClick(AdaptadorTablero3D.aPosicion(sq)));
-        // Diseños 3D personalizados: solo los del usuario con sesión en este equipo
-        AdaptadorTablero3D.aplicarDisenos(tablero3D,
-                new PersonalizarFichas(new RepositorioFichasLocal()).obtenerDisenos(Sesion.usuario()));
+        // Diseños 3D personalizados (ya procesados y en memoria): solo los del usuario con sesión
+        AdaptadorTablero3D.aplicarModelos(tablero3D, modelos3D);
+        modelos3D = null;   // el tablero ya tiene sus copias
         if (esOnline && !esCreador) {
             tablero3D.setViewFrom(PieceColor.BLACK);
         }
@@ -355,8 +405,12 @@ public class VistaJuego extends JFrame {
     }
 
     private void sincronizarMovimientosOnline() {
+        versionLocal++;   // una lectura pedida antes de este cambio ya no vale
         String movs = String.join(",", gestionarJuego.getPartidaActual().getMovimientos());
-        ServicioPartidaOnline.realizarMovimientoOnline(idPartidaOnline, movs, gestionarJuego.getTurnoActual().toString());
+        String turno = gestionarJuego.getTurnoActual().toString();
+        String idPartida = idPartidaOnline;
+        // En segundo plano y en orden: se escribe antes que cualquier lectura pedida después
+        Cargador.enFondo(() -> ServicioPartidaOnline.realizarMovimientoOnline(idPartida, movs, turno));
     }
 
     private JButton crearBotonRetroceso(dominio.enums.Color color) {
@@ -417,6 +471,28 @@ public class VistaJuego extends JFrame {
         dispose();
     }
 
+    /** Guarda las estadísticas (y cierra la partida online) en segundo plano y vuelve al menú. */
+    private void guardarResultadoYVolver(String estadoOnline) {
+        Usuario blancas = gestionarJuego.getPartidaActual().getJugadorBlancas();
+        Usuario negras = gestionarJuego.getPartidaActual().getJugadorNegras();
+        boolean online = esOnline;
+        String idPartida = idPartidaOnline;
+        Runnable volver = () -> {
+            new VistaMenuPrincipal().mostrar();
+            dispose();
+        };
+        Cargador.ejecutar(this, "Guardando resultado...", () -> {
+            RepositorioUsuario repo = new RepositorioUsuarioMySQL();
+            repo.actualizar(blancas);
+            repo.actualizar(negras);
+            if (online && estadoOnline != null) ServicioPartidaOnline.finalizarPartidaOnline(idPartida, estadoOnline);
+            return null;
+        }, r -> volver.run(), error -> {
+            System.err.println("No se pudo guardar el resultado: " + error.getMessage());
+            volver.run();
+        });
+    }
+
     private void actualizarTurno() {
         dominio.enums.Color turno = gestionarJuego.getTurnoActual();
         if (turno == dominio.enums.Color.BLANCO) {
@@ -449,22 +525,12 @@ public class VistaJuego extends JFrame {
 
                 if (Sesion.esInvitado()) {
                     // Sin sesión no se guardan estadísticas: se empieza una partida nueva
-                    new VistaJuego().mostrar();
-                    dispose();
+                    abrirLocal(this);
                     return;
                 }
 
-                RepositorioUsuario repo = new RepositorioUsuarioMySQL();
-                repo.actualizar(gestionarJuego.getPartidaActual().getJugadorBlancas());
-                repo.actualizar(gestionarJuego.getPartidaActual().getJugadorNegras());
-
-                if (esOnline) {
-                    String estadoFinal = (turnoActual == dominio.enums.Color.BLANCO) ? "FINALIZADA_NEGRAS" : "FINALIZADA_BLANCAS";
-                    ServicioPartidaOnline.finalizarPartidaOnline(idPartidaOnline, estadoFinal);
-                }
-
-                new VistaMenuPrincipal().mostrar();
-                dispose();
+                String estadoFinal = (turnoActual == dominio.enums.Color.BLANCO) ? "FINALIZADA_NEGRAS" : "FINALIZADA_BLANCAS";
+                guardarResultadoYVolver(estadoFinal);
             } else {
                 System.out.println("Estas en jaque");
                 JOptionPane.showMessageDialog(this, 
@@ -476,14 +542,34 @@ public class VistaJuego extends JFrame {
     }
 
     private void iniciarSincronizacionOnline() {
+        String miUsuario = Sesion.usuario().getNombreUsuario();
+        String idPartida = idPartidaOnline;
         timerSincronizacion = new Timer(1000, e -> {
-            if (!esOnline) return;
-            
-            ServicioPartidaOnline.actualizarAcceso(Sesion.usuario().getNombreUsuario());
-            
-            ServicioPartidaOnline.PartidaOnlineInfo partida = ServicioPartidaOnline.obtenerPartida(idPartidaOnline);
+            if (!esOnline || sincronizando) return;
+            sincronizando = true;
+            int version = versionLocal;
+            // La consulta va en segundo plano: si el servidor tarda, el tablero no se traba
+            Cargador.enFondo(() -> {
+                ServicioPartidaOnline.actualizarAcceso(miUsuario);
+                return ServicioPartidaOnline.obtenerPartida(idPartida);
+            }, partida -> {
+                sincronizando = false;
+                // Se descarta si la ventana se cerró o si hubo un cambio local mientras llegaba
+                if (!isDisplayable() || version != versionLocal || !timerSincronizacion.isRunning()) return;
+                procesarPartidaOnline(partida);
+            }, error -> sincronizando = false);
+        });
+        timerSincronizacion.start();
+
+        // Si por latencia llegan varios movimientos juntos, se aplican de a uno para que se vean en el tablero y en la tabla
+        timerAplicarPendientes = new Timer(500, e -> aplicarSiguientePendiente());
+        timerAplicarPendientes.start();
+    }
+
+    /** Aplica en el tablero lo que trajo la consulta a la BD (en el hilo de Swing). */
+    private void procesarPartidaOnline(ServicioPartidaOnline.PartidaOnlineInfo partida) {
             if (partida == null) return;
-            
+
             if ("ABANDONADA".equals(partida.estado)) {
                 timerSincronizacion.stop();
                 JOptionPane.showMessageDialog(this, "El oponente abandonó la partida.", "Partida Terminada", JOptionPane.INFORMATION_MESSAGE);
@@ -529,17 +615,12 @@ public class VistaJuego extends JFrame {
                     }
                 }
             }
-        });
-        timerSincronizacion.start();
-
-        // Si por latencia llegan varios movimientos juntos, se aplican de a uno para que se vean en el tablero y en la tabla
-        timerAplicarPendientes = new Timer(500, e -> aplicarSiguientePendiente());
-        timerAplicarPendientes.start();
     }
 
     private void aplicarSiguientePendiente() {
         NodoMovimientoPendiente siguiente = movimientosPendientes.desencolar();
         if (siguiente == null) return;
+        versionLocal++;
 
         if (gestionarJuego.realizarMovimiento(siguiente.getOrigen(), siguiente.getDestino())) {
             actualizarTablero();
@@ -568,13 +649,7 @@ public class VistaJuego extends JFrame {
                     gestionarJuego.getPartidaActual().getJugadorBlancas();
                 
                 gestionarJuego.getPartidaActual().finalizarPartida(ganador);
-                
-                RepositorioUsuario repo = new RepositorioUsuarioMySQL();
-                repo.actualizar(gestionarJuego.getPartidaActual().getJugadorBlancas());
-                repo.actualizar(gestionarJuego.getPartidaActual().getJugadorNegras());
-                
-                new VistaMenuPrincipal().mostrar();
-                dispose();
+                guardarResultadoYVolver(null);
             }
         }
     }
@@ -588,10 +663,14 @@ public class VistaJuego extends JFrame {
             timerAplicarPendientes.stop();
         }
         if (esOnline) {
-            ServicioPartidaOnline.PartidaOnlineInfo partida = ServicioPartidaOnline.obtenerPartida(idPartidaOnline);
-            if (partida != null && "EN_PROGRESO".equals(partida.estado)) {
-                ServicioPartidaOnline.finalizarPartidaOnline(idPartidaOnline, "ABANDONADA");
-            }
+            // En segundo plano para que cerrar la ventana sea inmediato
+            String idPartida = idPartidaOnline;
+            Cargador.enFondo(() -> {
+                ServicioPartidaOnline.PartidaOnlineInfo partida = ServicioPartidaOnline.obtenerPartida(idPartida);
+                if (partida != null && "EN_PROGRESO".equals(partida.estado)) {
+                    ServicioPartidaOnline.finalizarPartidaOnline(idPartida, "ABANDONADA");
+                }
+            });
         }
         super.dispose();
     }

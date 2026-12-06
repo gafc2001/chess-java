@@ -24,7 +24,7 @@ public class LanzadorTablero {
             if (personalizar) {
                 new VistaPersonalizarFichas().mostrar();
             } else {
-                new VistaJuego().mostrar();
+                VistaJuego.abrirLocal(null);   // con pantalla de carga mientras se preparan las fichas 3D
             }
         });
     }
