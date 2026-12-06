@@ -24,6 +24,16 @@ public class CatalogoSetsFichas {
 
     public static final String CARPETA_PREDETERMINADA = "resources/modelos_ejemplo";
     private static final String EXTENSION = ".obj";
+    /** Prefijo de las carpetas de sets secretos: no aparecen en {@link #sets()}. */
+    public static final String PREFIJO_OCULTO = "_";
+    /** Set secreto que se desbloquea con el código Konami en "Personalizar fichas". */
+    public static final String SET_GALACTICO = "_galactico";
+
+    /** {@code true} si el set existe y trae al menos un diseño reconocido (también para sets secretos). */
+    public boolean existe(String set) {
+        Path dir = carpeta.resolve(set).normalize();
+        return dir.startsWith(carpeta) && Files.isDirectory(dir) && !archivos(dir).isEmpty();
+    }
 
     private final Path carpeta;
 
@@ -36,11 +46,15 @@ public class CatalogoSetsFichas {
         this.carpeta = carpeta.toAbsolutePath().normalize();
     }
 
-    /** Nombres de los sets disponibles (subcarpetas con al menos un diseño reconocido), en orden alfabético. */
+    /**
+     * Nombres de los sets disponibles (subcarpetas con al menos un diseño reconocido), en orden alfabético.
+     * Las carpetas que empiezan por {@value #PREFIJO_OCULTO} son sets secretos y no se listan.
+     */
     public List<String> sets() {
         if (!Files.isDirectory(carpeta)) return List.of();
         try (Stream<Path> s = Files.list(carpeta)) {
             return s.filter(Files::isDirectory)
+                    .filter(d -> !d.getFileName().toString().startsWith(PREFIJO_OCULTO))
                     .filter(d -> !archivos(d).isEmpty())
                     .map(d -> d.getFileName().toString())
                     .sorted()
